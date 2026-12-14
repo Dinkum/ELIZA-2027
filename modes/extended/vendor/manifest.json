@@ -60,7 +60,7 @@
   },
   "vectors": {
     "file": "families.vectors.json",
-    "scriptSha256": "b61d33232ddd32350d60b7d2e7693562e735e232ad147b95b1bbb76e1ea46031",
+    "scriptSha256": "a95e36a35a4eebddf8995dd9acb34621c893be7b17715a376b69a419670b67c5",
     "families": 15,
     "dimensions": 384
   }

@@ -11,7 +11,7 @@
  */
 
 import { Machine } from '../src/machine.js';
-import { assembleInto } from '../src/assemble.js';
+import { assemble } from '../src/assemble.js';
 import { CommunicationsController } from '../src/devices/comm.js';
 
 /** Ordinary work: index arithmetic, load and store, add, subtract, compare. */
@@ -33,19 +33,22 @@ ONE    DEC 1
 
 /** Instructions a second on the real machine, per the Principles of Operation. */
 const REAL_7094 = 350000;
+const IMAGE = assemble(SOURCE);
+const DATA_ADDR = IMAGE.symbols.get('DATA');
 
-function makeMachine(options) {
+function makeMachine(options, clock, configure) {
   const machine = new Machine(options);
-  const image = assembleInto(machine.core, SOURCE);
-  machine.start(image.start);
+  for (const [address, [hi, lo]] of IMAGE.words) machine.core.write(address, hi, lo);
+  machine.clockRunning = clock;
+  configure?.(machine);
   return machine;
 }
 
 function bench(label, options, clock, configure) {
+  const machine = makeMachine(options, clock, configure);
   const once = () => {
-    const machine = makeMachine(options);
-    machine.clockRunning = clock;
-    configure?.(machine);
+    machine.core.write(DATA_ADDR, 0, 1);
+    machine.start(IMAGE.start);
     return machine.run(200000);
   };
   once();                                     // let the JIT settle

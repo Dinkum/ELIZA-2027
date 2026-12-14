@@ -135,8 +135,9 @@ function buttons() {
 
 function start() {
   if (!machine) return;
-  machine.cpu.run = RUN.RUNNING;
+  machine.start();
   status('running');
+  show();
   buttons();
   frame = requestAnimationFrame(tick);
 }
@@ -157,13 +158,17 @@ function tick() {
 function stop() {
   if (frame !== null) cancelAnimationFrame(frame);
   frame = null;
-  if (machine) machine.cpu.run = RUN.STOPPED;
+  if (machine) {
+    machine.cpu.run = RUN.STOPPED;
+    status(`stopped at ${octal5(machine.cpu.ic)}`);
+  }
+  show();
   buttons();
 }
 
 function step() {
   if (!machine) return;
-  machine.cpu.run = RUN.RUNNING;
+  machine.start();
   machine.run(1);
   machine.cpu.run = RUN.STOPPED;
   show();

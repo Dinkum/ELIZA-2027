@@ -113,8 +113,8 @@ SEQ|                W'R S .L. 0
 |                    T'O NOTYET
 |                E'L
 |                T'H SHIFTK, FOR K=NK,-1,K .LE. 1
-SHIFTK|          KSIT(K)=KSIT(K-1)
-|                KSWD(K)=KSWD(K-1)
+|                KSIT(K)=KSIT(K-1)
+SHIFTK|          KSWD(K)=KSWD(K-1)
 |                KSIT(1)=READER
 |                KSWD(1)=WORD
 |                HIGEST=RANK
@@ -133,20 +133,25 @@ NEXTK|       W'R NK .E. 0, T'O NONEKY
 |            IT=KSIT(1)
 |            KEYWRD=KSWD(1)
 |            T'H SHDOWN, FOR K=1,1,K .GE. NK
-SHDOWN|      KSIT(K)=KSIT(K+1)
-|            KSWD(K)=KSWD(K+1)
+|            KSIT(K)=KSIT(K+1)
+SHDOWN|      KSWD(K)=KSWD(K+1)
 |            NK=NK-1
 |            W'R KEYWRD .E. MEMORY
-|                I=HASH.(BOT.(INPUT),2)+1
-|                NEWBOT.(REGEL.(MYTRAN(I),INPUT,LIST.(MINE)),
-1|                MYLIST)
+|                MS=SEQRDR.(INPUT)
+MLAST|           MW=SEQLL.(MS,MF)
+|                W'R MF .E. 0, T'O MLAST
+|                W'R MF .L. 0
+|                    I=HASH.(MW,2)+1
+|                    NEWBOT.(REGEL.(MYTRAN(I),INPUT,LIST.(MINE)),
+1|                    MYLIST)
+|                E'L
 |            E'L
 |            SEQLL.(IT,FR)
 |            T'O MATCH
 NONEKY|      ES=BOT.(TOP.(KEY(128)))
 |            T'O TRY
 MATCH|       ES=SEQLR.(IT,FR)
-|            W'R FR .G. 0, T'O NEXTK
+|            W'R FR .G. 0, T'O NOMACH(LIMIT)
 |            W'R TOP.(ES) .E. $=$, T'O LINK
 TRY|         W'R YMATCH.(TOP.(ES),INPUT,MTLIST.(TEST)) .E. 0
 1|            ,T'O MATCH

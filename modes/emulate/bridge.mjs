@@ -14,10 +14,10 @@
  * session lives in the machine's core until the server stops.
  */
 
-import { readFileSync } from 'node:fs';
-import { join, normalize, resolve, extname } from 'node:path';
+import { readFileSync, realpathSync } from 'node:fs';
+import { join, normalize, resolve, relative, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readFile as readFileAsync, stat as statAsync } from 'node:fs/promises';
+import { readFile as readFileAsync, realpath as realpathAsync, stat as statAsync } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { EventEmitter } from 'node:events';
 
@@ -222,7 +222,77 @@ const TYPES = new Map(Object.entries({
   '.jpg': 'image/jpeg',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
+  '.fap': 'text/plain; charset=utf-8',
+  '.wasm': 'application/wasm',
 }));
+
+const ALLOWED_ROOT_FILES = new Set(['index.html', 'robots.txt', 'main.js', 'worker.mjs']);
+const ALLOWED_EMULATE_FILES = new Set([
+  'modes/emulate/index.html',
+  'modes/emulate/console.js',
+  'modes/emulate/console.css',
+  'modes/emulate/worker.js',
+  'modes/emulate/unpack.js',
+  'modes/emulate/pacing.js',
+  'modes/emulate/ctss-dasd.pack',
+  'modes/emulate/ctss-1966-dasd.pack',
+  'modes/emulate/cmd.cbn',
+]);
+const ALLOWED_EXTENDED_FILES = new Set([
+  'modes/extended/engine.js',
+  'modes/extended/semantics.js',
+  'modes/extended/encoder.js',
+  'modes/extended/encoder.worker.js',
+  'modes/extended/script.json',
+  'modes/extended/vendor/transformers.web.js',
+  'modes/extended/vendor/families.vectors.json',
+  'modes/extended/vendor/manifest.json',
+]);
+
+function isAllowedAssetPath(relPosix) {
+  if (!relPosix || relPosix.startsWith('/') || relPosix === '..' || relPosix.startsWith('../')) return false;
+  const segments = relPosix.split('/');
+  if (segments.some((segment) => !segment || segment.startsWith('.'))) return false;
+  if (ALLOWED_ROOT_FILES.has(relPosix)) return true;
+  if (ALLOWED_EMULATE_FILES.has(relPosix) || ALLOWED_EXTENDED_FILES.has(relPosix)) return true;
+  if (/^app\/[^/]+\.(js|css)$/.test(relPosix) && !relPosix.endsWith('.test.js')) return true;
+  if (/^data\/scripts\/[^/]+\.js$/.test(relPosix)) return true;
+  if (/^shared\/[^/]+\.js$/.test(relPosix)) return true;
+  if (/^font\/([^/]+\.woff2|font\.css|manifest\.json)$/.test(relPosix)) return true;
+  if (/^modes\/(rewrite|port)\/[^/]+\.js$/.test(relPosix)) return true;
+  if (/^modes\/emulate\/src\/(devices\/)?[^/]+\.js$/.test(relPosix)) return true;
+  if (/^modes\/emulate\/programs\/[^/]+\.fap$/.test(relPosix)) return true;
+  if (/^modes\/extended\/vendor\/deps\/(ort\.webgpu\.bundle\.min\.js|onnxruntime-common\/[^/]+\.js)$/.test(relPosix)) {
+    return true;
+  }
+  if (/^modes\/extended\/vendor\/ort\/[^/]+\.(js|wasm)$/.test(relPosix) && !relPosix.includes('.jsep.')) {
+    return true;
+  }
+  if (/^modes\/extended\/vendor\/model\/[^/]+\/[^/]+\/resolve\/[0-9a-f]{40}\/(config\.json|tokenizer\.json|tokenizer_config\.json|onnx\/[^/]+\.onnx)$/.test(relPosix)) {
+    return true;
+  }
+  return false;
+}
+
+function isTrustedOrigin(originHeader, serverAddress) {
+  if (originHeader === undefined) return true;
+  if (!serverAddress || typeof serverAddress === 'string') return false;
+  try {
+    const parsed = new URL(originHeader);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const originPort = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
+    if (originPort !== String(serverAddress.port)) return false;
+    const bound = serverAddress.address;
+    const allowedHosts = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
+    if (bound && bound !== '0.0.0.0' && bound !== '::') {
+      allowedHosts.add(bound.includes(':') ? `[${bound}]` : bound);
+      allowedHosts.add(bound);
+    }
+    return allowedHosts.has(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
 
 /**
  * The page and the machine on one port.
@@ -230,14 +300,20 @@ const TYPES = new Map(Object.entries({
  *   GET  /api/emulation/events   the console line, as it is typed (SSE)
  *   POST /api/emulation/input    {"text":"LOGIN ELIZA"} — typed into line 0
  *   GET  /api/emulation/state    {"state","instructions","dir"}
- *   *                            the repository, as a file server
+ *   *                            the app's static files
  *
  * The terminal is anything with the shape of `CtssTerminal`: `on`/`emit`,
  * `status()`, `send(text)` and a `backlog` string. That is what makes this half
  * testable without booting CTSS.
  */
 export function bridgeServer({ terminal, root }) {
-  const files = resolve(root ?? fileURLToPath(new URL('../..', import.meta.url)));
+  const configuredRoot = resolve(root ?? fileURLToPath(new URL('../..', import.meta.url)));
+  let files;
+  try {
+    files = realpathSync(configuredRoot);
+  } catch {
+    files = configuredRoot;
+  }
 
   const handle = async (request, response) => {
     let path;
@@ -246,6 +322,11 @@ export function bridgeServer({ terminal, root }) {
       path = new URL(request.url, 'http://localhost').pathname;
       decodedPath = decodeURIComponent(path);
     } catch {
+      response.writeHead(400).end('Invalid URL');
+      return;
+    }
+
+    if (decodedPath.includes('\0')) {
       response.writeHead(400).end('Invalid URL');
       return;
     }
@@ -284,6 +365,17 @@ export function bridgeServer({ terminal, root }) {
         response.end(JSON.stringify({ ok: false, error: 'POST only' }));
         return;
       }
+      if (!isTrustedOrigin(request.headers.origin, server.address())) {
+        response.writeHead(403, { 'content-type': TYPES.get('.json') });
+        response.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
+        return;
+      }
+      const mediaType = String(request.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+      if (mediaType !== 'application/json') {
+        response.writeHead(415, { 'content-type': TYPES.get('.json') });
+        response.end(JSON.stringify({ ok: false, error: 'JSON required' }));
+        return;
+      }
       const parts = [];
       let bytes = 0;
       for await (const part of request.iterator({ destroyOnReturn: false })) {
@@ -295,28 +387,74 @@ export function bridgeServer({ terminal, root }) {
         parts.push(part);
       }
       const body = Buffer.concat(parts, bytes).toString('utf8');
-      let text = '';
-      try { text = JSON.parse(body || '{}').text ?? ''; } catch { /* a bare body is the line itself */ text = body; }
-      const ok = terminal.send(String(text).replace(/[\r\n]+$/, ''));
+      let parsed;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        response.writeHead(400, { 'content-type': TYPES.get('.json') });
+        response.end(JSON.stringify({ ok: false, error: 'Invalid JSON' }));
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object' || typeof parsed.text !== 'string') {
+        response.writeHead(400, { 'content-type': TYPES.get('.json') });
+        response.end(JSON.stringify({ ok: false, error: 'Missing text string' }));
+        return;
+      }
+      const ok = terminal.send(parsed.text.replace(/[\r\n]+$/, ''));
       response.writeHead(200, { 'content-type': TYPES.get('.json') });
       response.end(JSON.stringify({ ok }));
       return;
     }
 
-    // The page's own files. `tmp/` is where the 465 MB disk containers live and
-    // is never worth serving, so it is refused outright.
-    const wanted = normalize(decodedPath).replace(/^(\.\.[/\\])+/, '');
-    const file = join(files, wanted === '/' ? 'index.html' : wanted);
-    if (!file.startsWith(files + '/') || file.startsWith(join(files, 'tmp') + '/')) {
+    if (decodedPath === '/modes/emulate') {
+      response.writeHead(301, { location: '/modes/emulate/' }).end();
+      return;
+    }
+
+    // Resolve static files strictly within the canonicalized root and allowlist.
+    const mapped = decodedPath === '/'
+      ? '/index.html'
+      : decodedPath === '/modes/emulate/'
+        ? '/modes/emulate/index.html'
+        : decodedPath;
+    const rawSegments = mapped.split('/').filter(Boolean);
+    if (rawSegments.some((segment) => segment.startsWith('.')) || rawSegments[0] === 'tmp') {
       response.writeHead(403).end('forbidden');
       return;
     }
+
+    const candidate = resolve(files, normalize(mapped).replace(/^[/\\]+/, ''));
+    const candidateRel = relative(files, candidate).split(sep).join('/');
+    if (candidateRel.startsWith('..') || candidateRel === '' || candidateRel.includes('..')) {
+      response.writeHead(403).end('forbidden');
+      return;
+    }
+
+    let realFile;
     try {
-      const info = await statAsync(file);
+      realFile = await realpathAsync(candidate);
+    } catch {
+      if (!isAllowedAssetPath(candidateRel) && rawSegments[0] !== undefined && rawSegments.length > 1) {
+        response.writeHead(403).end('forbidden');
+        return;
+      }
+      response.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+      response.end('not found');
+      return;
+    }
+
+    const realRel = relative(files, realFile).split(sep).join('/');
+    if (!isAllowedAssetPath(realRel)) {
+      response.writeHead(403).end('forbidden');
+      return;
+    }
+
+    try {
+      const info = await statAsync(realFile);
       if (!info.isFile()) throw new Error('not a file');
-      const body = await readFileAsync(file);
+      const body = await readFileAsync(realFile);
       response.writeHead(200, {
-        'content-type': TYPES.get(extname(file)) ?? 'application/octet-stream',
+        'content-type': TYPES.get(extname(realFile).toLowerCase()) ?? 'application/octet-stream',
         'content-length': info.size,
       });
       response.end(body);
@@ -326,11 +464,12 @@ export function bridgeServer({ terminal, root }) {
     }
   };
 
-  return createServer((request, response) => {
+  const server = createServer((request, response) => {
     handle(request, response).catch(() => {
       if (response.destroyed) return;
       if (response.headersSent) response.destroy();
       else response.writeHead(500).end('Request failed');
     });
   });
+  return server;
 }

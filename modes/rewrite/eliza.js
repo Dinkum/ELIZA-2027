@@ -114,6 +114,8 @@ export class Eliza {
         break;
       }
 
+      if (word === 'NONE') continue;
+
       const rule = this.rules.get(word);
       if (!rule) continue;
 

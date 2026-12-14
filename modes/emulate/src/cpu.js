@@ -422,7 +422,7 @@ export class CPU {
    * Execute one instruction. Returns the number of core cycles it cost, which
    * the machine uses to pace the channels and the interval timer.
    */
-  step() {
+  step(decrementInhibit = true) {
     const startCycles = this.cycles;
 
     // A halted processor performs no fetch. The machine's run loop keeps the
@@ -442,7 +442,7 @@ export class CPU {
       if (error !== PROTECTION_FAULT) throw error;
     }
     if (this.protTrapPending) {
-      if (this.trapInhibit > 0) this.trapInhibit--;
+      if (decrementInhibit && this.trapInhibit > 0) this.trapInhibit--;
       return this.takeProtTrap(startCycles);
     }
 
@@ -460,7 +460,7 @@ export class CPU {
       this.spill = 0;
     }
 
-    if (this.trapInhibit > 0) this.trapInhibit--;
+    if (decrementInhibit && this.trapInhibit > 0) this.trapInhibit--;
     return this.cycles - startCycles;
   }
 
@@ -499,10 +499,16 @@ export class CPU {
     // a trap in progress clears enbHi, and the word then counts upward for
     // another 2^36 ticks before it can wrap again.
     if (hi === 0 && lo === 0) this.clockPending = true;
-    if (!this.clockPending) return false;
-    // s709 fires the interval trap only under trap_enb bit 18 — channel A's
-    // check-enable, which sits in the high half of the ENB mask here.
-    if (!this.trapEnable || this.trapInhibit > 0 || !(this.enbHi & 1)) return false;
+    return this.clockPending;
+  }
+
+  /**
+   * Deliver a latched interval-timer trap when allowed. s709 checks bit 17 of
+   * trap_enb (`0400000`, top bit of enbLo) on every cycle, independent of when
+   * location 5 wrapped.
+   */
+  takeClockTrap() {
+    if (!this.clockPending || this.trapInhibit > 0 || !(this.enbLo & 0o400000)) return false;
     this.clockPending = false;
     this.settrap(TRAP.CLOCK, this.ic, 0);
     return true;

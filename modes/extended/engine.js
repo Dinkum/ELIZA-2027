@@ -41,6 +41,9 @@
 /** Sentence terminators. A capture never crosses one. */
 const TERMINATORS = new Set(['.', '?', '!', ';']);
 
+/** Own-property lookup so inherited Object.prototype keys like "constructor" never match. */
+const own = (table, key) => (table && Object.hasOwn(table, key) ? table[key] : undefined);
+
 /** How many recent responses to avoid repeating. */
 const RECENT_WINDOW = 4;
 
@@ -147,9 +150,9 @@ function normalize(words, script) {
       end = i + phrase.parts.length - 1;
       break;
     }
-    const expanded = contractions[surface] || surface;
+    const expanded = own(contractions, surface) ?? surface;
     for (const piece of expanded.split(' ').filter(Boolean)) {
-      out.push({ ...word, rawEndIndex: words[end].rawIndex, norm: aliases[piece] || piece });
+      out.push({ ...word, rawEndIndex: words[end].rawIndex, norm: own(aliases, piece) ?? piece });
     }
     i = end;
   }
@@ -258,41 +261,46 @@ function isNegated(words, at) {
  *
  * Returns a map of capture name -> [from, to], or null.
  */
-function matchPattern(input, words, pattern, tags, withinSentence) {
+function matchPattern(input, words, pattern, tags, eligibleSentences = null) {
   const captures = new Map();
   const wilds = [];
+  const lastIndex = pattern.match.length - 1;
 
-  const walk = (pi, wi) => {
+  const walk = (pi, wi, lockedSentence) => {
     if (pi === pattern.match.length) return true;
     const token = pattern.match[pi];
     const word = words[wi];
 
     if (token === '0') {
       // Shortest first: a leading "0" scans forward until the next element
-      // lines up.
-      //
-      // A wildcard MAY cross a sentence boundary, and must: every pattern in
-      // the script begins with one, so bounding it to the first sentence made
-      // any rule keyed on a word after a full stop a candidate whose pattern
-      // could never match. Only a *capture* is sentence-bounded, just below.
-      // The asymmetry is the point — "0" skips, "{name}" quotes, and quoting
-      // two sentences back as a single span reads as nonsense.
-      for (let end = wi; end <= words.length; end += 1) {
+      // lines up. Leading and trailing wildcards may cross sentence boundaries;
+      // interior wildcards stay within the matched sentence once locked.
+      const limit = lockedSentence !== null && pi < lastIndex
+        ? (() => {
+          let end = wi;
+          while (end < words.length && words[end].sentence === lockedSentence) end += 1;
+          return end;
+        })()
+        : words.length;
+      for (let end = wi; end <= limit; end += 1) {
         wilds.push([wi, end]);
-        if (walk(pi + 1, end)) return true;
+        if (walk(pi + 1, end, lockedSentence)) return true;
         wilds.pop();
       }
       return false;
     }
 
     if (!word) return false;
-    if (withinSentence && pattern.match[pi - 1] !== '0' &&
-        words[wi - 1]?.sentence !== word.sentence && wi > 0) return false;
+    if (lockedSentence === null) {
+      if (eligibleSentences && !eligibleSentences.has(word.sentence)) return false;
+    } else if (word.sentence !== lockedSentence) {
+      return false;
+    }
+    const sentence = word.sentence;
 
     if (token.startsWith('{')) {
       const { name, tag } = captureToken(token);
       if (pattern.unnegated?.includes(name) && isNegated(words, wi)) return false;
-      const sentence = word.sentence;
       const prefix = tag ? tagPrefixFor(words, tag, tags) : null;
       for (let end = words.length; end > wi; end -= 1) {
         if (words[end - 1].sentence !== sentence) continue;
@@ -300,7 +308,7 @@ function matchPattern(input, words, pattern, tags, withinSentence) {
         if (prefix && prefix[end] - prefix[wi] !== end - wi) continue;
         const previous = captures.get(name);
         captures.set(name, [wi, end]);
-        if (walk(pi + 1, end)) return true;
+        if (walk(pi + 1, end, sentence)) return true;
         if (previous) captures.set(name, previous);
         else captures.delete(name);
       }
@@ -309,15 +317,15 @@ function matchPattern(input, words, pattern, tags, withinSentence) {
 
     if (token.startsWith('/')) {
       if (!hasTag(word, token.slice(1), tags)) return false;
-      return walk(pi + 1, wi + 1);
+      return walk(pi + 1, wi + 1, sentence);
     }
 
     if (word.norm !== token) return false;
     if (pattern.unnegated?.includes(token) && isNegated(words, wi)) return false;
-    return walk(pi + 1, wi + 1);
+    return walk(pi + 1, wi + 1, sentence);
   };
 
-  if (!walk(0, 0)) return null;
+  if (!walk(0, 0, null)) return null;
 
   const resolved = new Map();
   for (const [name, [a, b]] of captures) resolved.set(name, quoteSpan(input, words, a, b));
@@ -334,7 +342,7 @@ function flip(text, script, objectFirst) {
       const object = offset === 0 ? objectFirst : !/[a-z]/i.test(text.slice(offset + word.length));
       return object ? 'me' : 'I';
     }
-    return table[key] || word;
+    return own(table, key) ?? word;
   });
 }
 
@@ -345,7 +353,7 @@ function flip(text, script, objectFirst) {
  */
 function fillTemplate(template, captures, extra, script) {
   const filled = template.replace(/\{([a-zA-Z0-9_]+)(?::(flip|flipObject))?\}/g, (match, name, reflection) => {
-    const value = captures.get(name) ?? extra[name] ?? '';
+    const value = captures.get(name) ?? own(extra, name) ?? '';
     return reflection ? flip(value, script, reflection === 'flipObject') : value;
   });
   return filled.replace(/^([a-z])/, (letter) => letter.toUpperCase());
@@ -380,7 +388,7 @@ export class ExtendedEliza {
 
   /** Rules in a family, with `patternsFrom` expanded against the shared sets. */
   patternsFor(rule) {
-    if (rule.patternsFrom) return this.script.patternSets?.[rule.patternsFrom] || [];
+    if (rule.patternsFrom) return own(this.script.patternSets, rule.patternsFrom) || [];
     return rule.patterns || [];
   }
 
@@ -391,29 +399,32 @@ export class ExtendedEliza {
    * normalization) or a word carrying one of its tags.
    */
   candidates(words) {
-    const forms = new Set(words.map((w) => w.norm));
     const found = [];
 
     for (const family of this.script.families || []) {
       for (const rule of family.rules || []) {
         let source = null;
         let matchedOn = null;
+        const sentences = new Set();
 
         for (const keyword of rule.keywords || []) {
-          if (forms.has(keyword)) {
-            source = 'keyword';
-            matchedOn = keyword;
-            break;
+          for (const w of words) {
+            if (w.norm !== keyword) continue;
+            if (!source) {
+              source = 'keyword';
+              matchedOn = keyword;
+            }
+            sentences.add(w.sentence);
           }
         }
-        if (!source) {
-          for (const tag of rule.tags || []) {
-            const hit = words.find((w) => hasTag(w, tag, this.tags));
-            if (hit) {
+        for (const tag of rule.tags || []) {
+          for (const w of words) {
+            if (!hasTag(w, tag, this.tags)) continue;
+            if (!source) {
               source = 'tag';
               matchedOn = tag;
-              break;
             }
+            sentences.add(w.sentence);
           }
         }
         // A rule with neither keywords nor tags can only be a catchall. Allow
@@ -425,7 +436,15 @@ export class ExtendedEliza {
             matchedOn = null;
           }
         }
-        if (source) found.push({ family, rule, source, matchedOn });
+        if (source) {
+          found.push({
+            family,
+            rule,
+            source,
+            matchedOn,
+            sentences: sentences.size > 0 ? sentences : null,
+          });
+        }
       }
     }
 
@@ -451,7 +470,7 @@ export class ExtendedEliza {
             via: candidate.source, on: candidate.matchedOn, matched: false, skipped: 'no-pattern-evidence' });
           continue;
         }
-        const captures = matchPattern(input, words, pattern, this.tags, semantic);
+        const captures = matchPattern(input, words, pattern, this.tags, candidate.sentences ?? null);
         trace.push({
           step: 'rule',
           rule: candidate.rule.id,
@@ -539,7 +558,7 @@ export class ExtendedEliza {
    * about without a bare topic id leaking into the reply.
    */
   labelFor(topic) {
-    return this.script.topicLabels?.[topic] || topic || 'that';
+    return own(this.script.topicLabels, topic) || topic || 'that';
   }
 
   /** Text for {memory}: the oldest unused thing the rules chose to remember. */

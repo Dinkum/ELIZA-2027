@@ -113,8 +113,8 @@ SEQ                         W'R S .L. 0                                         
                                 T'O NOTYET                                      000122
                             E'L                                                 000123
                             T'H SHIFTK, FOR K=NK,-1,K .LE. 1                    000124
-SHIFTK                KSIT(K)=KSIT(K-1)                                         000125
-                            KSWD(K)=KSWD(K-1)                                   000126
+                            KSIT(K)=KSIT(K-1)                                   000125
+SHIFTK                KSWD(K)=KSWD(K-1)                                         000126
                             KSIT(1)=READER                                      000127
                             KSWD(1)=WORD                                        000128
                             HIGEST=RANK                                         000129
@@ -133,104 +133,109 @@ NEXTK              W'R NK .E. 0, T'O NONEKY                                     
                         IT=KSIT(1)                                              000142
                         KEYWRD=KSWD(1)                                          000143
                         T'H SHDOWN, FOR K=1,1,K .GE. NK                         000144
-SHDOWN            KSIT(K)=KSIT(K+1)                                             000145
-                        KSWD(K)=KSWD(K+1)                                       000146
+                        KSIT(K)=KSIT(K+1)                                       000145
+SHDOWN            KSWD(K)=KSWD(K+1)                                             000146
                         NK=NK-1                                                 000147
                         W'R KEYWRD .E. MEMORY                                   000148
-                            I=HASH.(BOT.(INPUT),2)+1                            000149
-                            NEWBOT.(REGEL.(MYTRAN(I),INPUT,LIST.(MINE)),        000150
-           1                MYLIST)                                             000151
-                        E'L                                                     000152
-                        SEQLL.(IT,FR)                                           000153
-                        T'O MATCH                                               000154
-NONEKY            ES=BOT.(TOP.(KEY(128)))                                       000155
-                        T'O TRY                                                 000156
-MATCH              ES=SEQLR.(IT,FR)                                             000157
-                        W'R FR .G. 0, T'O NEXTK                                 000158
-                        W'R TOP.(ES) .E. $=$, T'O LINK                          000159
-TRY                  W'R YMATCH.(TOP.(ES),INPUT,MTLIST.(TEST)) .E. 0            000160
-           1            ,T'O MATCH                                              000161
-                        ESRDR=SEQRDR.(ES)                                       000162
-                        SEQLR.(ESRDR,ESF)                                       000163
-                        POINT=SEQLR.(ESRDR,ESF)                                 000164
-                        POINTR=LSPNTR.(ESRDR)                                   000165
-                        W'R ESF .E. 0                                           000166
-                            NEWBOT.(1,POINTR)                                   000167
-                            TRANS=POINT                                         000168
-                            T'O HIT                                             000169
-                        E'L                                                     000170
-                        T'H FNDHIT,FOR I=0,1,I .G. POINT                        000171
-FNDHIT           TRANS=SEQLR.(ESRDR,ESF)                                        000172
-                        W'R ESF .G. 0                                           000173
-                            SEQLR.(ESRDR,ESF)                                   000174
-                            SEQLR.(ESRDR,ESF)                                   000175
-                            TRANS=SEQLR.(ESRDR,ESF)                             000176
-                            SUBST.(1,POINTR)                                    000177
-                            T'O HIT                                             000178
-                        E'L                                                     000179
-                        SUBST.(POINT+1,POINTR)                                  000180
-                        T'O HIT                                                 000181
-HIT                  W'R TOP.(TRANS) .E. $NEWKEY$, T'O NEXTK                    000182
-                        W'R TOP.(TRANS) .E. $=$                                 000183
-                            ES=TRANS                                            000184
-                            T'O LINK                                            000185
-                        E'L                                                     000186
-                        W'R TOP.(TRANS) .E. $PRE$                               000187
-                            PR=SEQRDR.(TRANS)                                   000188
-                            SEQLR.(PR,F)                                        000189
-                            TMPLET=SEQLR.(PR,F)                                 000190
-                            PRLINK=SEQLR.(PR,F)                                 000191
-                            BUILT=ASSMBL.(TMPLET,TEST,MTLIST.(OUTPUT))          000192
-                            W'R BUILT .E. 0, T'O NEXTK                          000193
-                            LSSCPY.(BUILT,MTLIST.(INPUT))                       000194
-                            ES=PRLINK                                           000195
-                            T'O LINK                                            000196
-                        E'L                                                     000197
-                        TXTPRT.(ASSMBL.(TRANS,TEST,MTLIST.(OUTPUT)),0)          000198
-                        T'O START                                               000199
-LINK                S=SEQRDR.(ES)                                               000200
-                        SEQLR.(S,F)                                             000201
-                        WORD=SEQLR.(S,F)                                        000202
-                        I=HASH.(WORD,7)                                         000203
-                        SCANER=SEQRDR.(KEY(I))                                  000204
-SCAN                ITS=SEQLR.(SCANER,F)                                        000205
-                        W'R F .G. 0, T'O NEXTK                                  000206
-                        W'R WORD .NE. TOP.(ITS), T'O SCAN                       000207
-                        S=SEQRDR.(ITS)                                          000208
-SCANI             ES=SEQLR.(S,F)                                                000209
-                        W'R F .NE.0, T'O SCANI                                  000210
-                        IT=S                                                    000211
-                        T'O TRY                                                 000212
-               R* * * * * * * * * * INSERT NEW KEYWORD LIST                     000213
-NEWLST          POPTOP.(INPUT)                                                  000214
-                NEWBOT.(LSSCPY.(INPUT,LIST.(9)),KEY(HASH.                       000215
-               1(TOP.(INPUT),7)))                                               000216
-                T'O START                                                       000217
-               R* * * * * * * * * * DUMP REVISED SCRIPT                         000218
-ENDPLA          PRINT COMMENT $WHAT IS TO BE THE NUMBER OF THE NEW SCRIPT$      000219
-                READ FORMAT SNUMB,SCRIPT                                        000220
-                LPRINT.(INPUT,SCRIPT)                                           000221
-                NEWTOP.(MEMORY,MTLIST.(OUTPUT))                                 000222
-                NEWTOP.($MEMORY$,OUTPUT)                                        000223
-                T'H DUMP, FOR I=1,1, I .G. 4                                    000224
-DUMP            NEWBOT.(MYTRAN(I),OUTPUT)                                       000225
-                LPRINT.(OUTPUT,SCRIPT)                                          000226
-                MTLIST.(OUTPUT)                                                 000227
-                T'H WRITE, FOR I=0,1, I .G. 128                                 000228
-POPMOR          W'R LISTMT.(KEY(I)) .E. 0, T'O WRITE                            000229
-                LPRINT.(POPTOP.(KEY(I)),SCRIPT)                                 000230
-                T'O POPMOR                                                      000231
-WRITE           CONTINUE                                                        000232
-                LPRINT.(MTLIST.(INPUT),SCRIPT)                                  000233
-                EXIT.                                                           000234
-               R* * * * * * * * * * SCRIPT ERROR EXIT                           000235
-NOMACH(1)       PRINT COMMENT $PLEASE CONTINUE $                                000236
-                T'O START                                                       000237
-NOMACH(2)       PRINT COMMENT $HMMM $                                           000238
-                T'O START                                                       000239
-NOMACH(3)       PRINT COMMENT $GO ON , PLEASE $                                 000240
-                T'O START                                                       000241
-NOMACH(4)       PRINT COMMENT $I SEE $                                          000242
-                T'O START                                                       000243
-                VECTOR VALUES SNUMB= $I3 * $                                    000244
-                E'M                                                             000245
+                            MS=SEQRDR.(INPUT)                                   000149
+MLAST                  MW=SEQLL.(MS,MF)                                         000150
+                            W'R MF .E. 0, T'O MLAST                             000151
+                            W'R MF .L. 0                                        000152
+                                I=HASH.(MW,2)+1                                 000153
+                                NEWBOT.(REGEL.(MYTRAN(I),INPUT,LIST.(MINE)),    000154
+           1                    MYLIST)                                         000155
+                            E'L                                                 000156
+                        E'L                                                     000157
+                        SEQLL.(IT,FR)                                           000158
+                        T'O MATCH                                               000159
+NONEKY            ES=BOT.(TOP.(KEY(128)))                                       000160
+                        T'O TRY                                                 000161
+MATCH              ES=SEQLR.(IT,FR)                                             000162
+                        W'R FR .G. 0, T'O NOMACH(LIMIT)                         000163
+                        W'R TOP.(ES) .E. $=$, T'O LINK                          000164
+TRY                  W'R YMATCH.(TOP.(ES),INPUT,MTLIST.(TEST)) .E. 0            000165
+           1            ,T'O MATCH                                              000166
+                        ESRDR=SEQRDR.(ES)                                       000167
+                        SEQLR.(ESRDR,ESF)                                       000168
+                        POINT=SEQLR.(ESRDR,ESF)                                 000169
+                        POINTR=LSPNTR.(ESRDR)                                   000170
+                        W'R ESF .E. 0                                           000171
+                            NEWBOT.(1,POINTR)                                   000172
+                            TRANS=POINT                                         000173
+                            T'O HIT                                             000174
+                        E'L                                                     000175
+                        T'H FNDHIT,FOR I=0,1,I .G. POINT                        000176
+FNDHIT           TRANS=SEQLR.(ESRDR,ESF)                                        000177
+                        W'R ESF .G. 0                                           000178
+                            SEQLR.(ESRDR,ESF)                                   000179
+                            SEQLR.(ESRDR,ESF)                                   000180
+                            TRANS=SEQLR.(ESRDR,ESF)                             000181
+                            SUBST.(1,POINTR)                                    000182
+                            T'O HIT                                             000183
+                        E'L                                                     000184
+                        SUBST.(POINT+1,POINTR)                                  000185
+                        T'O HIT                                                 000186
+HIT                  W'R TOP.(TRANS) .E. $NEWKEY$, T'O NEXTK                    000187
+                        W'R TOP.(TRANS) .E. $=$                                 000188
+                            ES=TRANS                                            000189
+                            T'O LINK                                            000190
+                        E'L                                                     000191
+                        W'R TOP.(TRANS) .E. $PRE$                               000192
+                            PR=SEQRDR.(TRANS)                                   000193
+                            SEQLR.(PR,F)                                        000194
+                            TMPLET=SEQLR.(PR,F)                                 000195
+                            PRLINK=SEQLR.(PR,F)                                 000196
+                            BUILT=ASSMBL.(TMPLET,TEST,MTLIST.(OUTPUT))          000197
+                            W'R BUILT .E. 0, T'O NEXTK                          000198
+                            LSSCPY.(BUILT,MTLIST.(INPUT))                       000199
+                            ES=PRLINK                                           000200
+                            T'O LINK                                            000201
+                        E'L                                                     000202
+                        TXTPRT.(ASSMBL.(TRANS,TEST,MTLIST.(OUTPUT)),0)          000203
+                        T'O START                                               000204
+LINK                S=SEQRDR.(ES)                                               000205
+                        SEQLR.(S,F)                                             000206
+                        WORD=SEQLR.(S,F)                                        000207
+                        I=HASH.(WORD,7)                                         000208
+                        SCANER=SEQRDR.(KEY(I))                                  000209
+SCAN                ITS=SEQLR.(SCANER,F)                                        000210
+                        W'R F .G. 0, T'O NEXTK                                  000211
+                        W'R WORD .NE. TOP.(ITS), T'O SCAN                       000212
+                        S=SEQRDR.(ITS)                                          000213
+SCANI             ES=SEQLR.(S,F)                                                000214
+                        W'R F .NE.0, T'O SCANI                                  000215
+                        IT=S                                                    000216
+                        T'O TRY                                                 000217
+               R* * * * * * * * * * INSERT NEW KEYWORD LIST                     000218
+NEWLST          POPTOP.(INPUT)                                                  000219
+                NEWBOT.(LSSCPY.(INPUT,LIST.(9)),KEY(HASH.                       000220
+               1(TOP.(INPUT),7)))                                               000221
+                T'O START                                                       000222
+               R* * * * * * * * * * DUMP REVISED SCRIPT                         000223
+ENDPLA          PRINT COMMENT $WHAT IS TO BE THE NUMBER OF THE NEW SCRIPT$      000224
+                READ FORMAT SNUMB,SCRIPT                                        000225
+                LPRINT.(INPUT,SCRIPT)                                           000226
+                NEWTOP.(MEMORY,MTLIST.(OUTPUT))                                 000227
+                NEWTOP.($MEMORY$,OUTPUT)                                        000228
+                T'H DUMP, FOR I=1,1, I .G. 4                                    000229
+DUMP            NEWBOT.(MYTRAN(I),OUTPUT)                                       000230
+                LPRINT.(OUTPUT,SCRIPT)                                          000231
+                MTLIST.(OUTPUT)                                                 000232
+                T'H WRITE, FOR I=0,1, I .G. 128                                 000233
+POPMOR          W'R LISTMT.(KEY(I)) .E. 0, T'O WRITE                            000234
+                LPRINT.(POPTOP.(KEY(I)),SCRIPT)                                 000235
+                T'O POPMOR                                                      000236
+WRITE           CONTINUE                                                        000237
+                LPRINT.(MTLIST.(INPUT),SCRIPT)                                  000238
+                EXIT.                                                           000239
+               R* * * * * * * * * * SCRIPT ERROR EXIT                           000240
+NOMACH(1)       PRINT COMMENT $PLEASE CONTINUE $                                000241
+                T'O START                                                       000242
+NOMACH(2)       PRINT COMMENT $HMMM $                                           000243
+                T'O START                                                       000244
+NOMACH(3)       PRINT COMMENT $GO ON , PLEASE $                                 000245
+                T'O START                                                       000246
+NOMACH(4)       PRINT COMMENT $I SEE $                                          000247
+                T'O START                                                       000248
+                VECTOR VALUES SNUMB= $I3 * $                                    000249
+                E'M                                                             000250

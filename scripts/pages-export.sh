@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Stage the Cloudflare Pages publish tree for ELIZA-2027.
 #
 # Usage: scripts/pages-export.sh [dest-dir]
@@ -27,7 +27,7 @@
 #   npx wrangler pages deploy dist --project-name <name>
 #
 # No bundler, no CDN, no new dependency. No deploy happens here.
-set -eu
+set -euo pipefail
 
 DEST="${1:-/tmp/eliza-pages-export}"
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
@@ -101,14 +101,16 @@ copy $(cd "$SRC" && find font -maxdepth 1 -type f \( \
 
 echo "Staged $DEST"
 du -sh "$DEST"
-if find "$DEST" \( -name '*.BIN' -o -name '*.tap' -o -name '*.jsep.*' \) | grep -q .; then
+leaked=$(find "$DEST" \( -name '*.BIN' -o -name '*.tap' -o -name '*.jsep.*' \))
+if [ -n "$leaked" ]; then
   echo "ERROR: disks or the WebGPU runtime leaked into the export:" >&2
-  find "$DEST" \( -name '*.BIN' -o -name '*.tap' -o -name '*.jsep.*' \) >&2
+  printf '%s\n' "$leaked" >&2
   exit 1
 fi
 # Pages rejects any single file over 25 MiB.
-if find "$DEST" -type f -size +25M | grep -q .; then
+oversize=$(find "$DEST" -type f -size +25M)
+if [ -n "$oversize" ]; then
   echo "ERROR: files over the 25 MiB Pages limit:" >&2
-  find "$DEST" -type f -size +25M >&2
+  printf '%s\n' "$oversize" >&2
   exit 1
 fi

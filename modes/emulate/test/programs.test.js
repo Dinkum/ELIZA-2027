@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { Machine } from '../src/machine.js';
-import { assembleInto } from '../src/assemble.js';
+import { assemble, assembleInto } from '../src/assemble.js';
 import { wordToText } from '../src/bcd.js';
 
 /** A stand-in for the 716 on-line printer: one record is one line. */
@@ -64,4 +64,22 @@ test('fibonacci.fap prints the first fifteen numbers', () => {
     '000008', '000013', '000021', '000034', '000055',
     '000089', '000144', '000233', '000377', '000610',
   ]);
+});
+
+test('multi-field OCT and DEC advance the location counter for following labels', () => {
+  const image = assemble(`
+         ORG   100
+         TRA   NEXT
+  DATA   OCT   1,2,3
+  NUMS   DEC   10,20
+  NEXT   HTR   0
+         END   NEXT
+  `);
+  assert.equal(image.symbols.get('DATA'), 101);
+  assert.equal(image.symbols.get('NUMS'), 104);
+  assert.equal(image.symbols.get('NEXT'), 106);
+  assert.equal(image.start, 106);
+  assert.deepEqual(image.words.get(101), [0, 1]);
+  assert.deepEqual(image.words.get(103), [0, 3]);
+  assert.deepEqual(image.words.get(105), [0, 20]);
 });

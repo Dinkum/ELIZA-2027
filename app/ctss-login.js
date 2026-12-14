@@ -28,18 +28,34 @@ export class CtssOutput {
     this.text = (this.text + String(text)).slice(-this.limit);
     const ready = this.waiters.filter(({ pattern }) => matches(pattern, this.text));
     this.waiters = this.waiters.filter((waiter) => !ready.includes(waiter));
-    ready.forEach(({ resolve }) => resolve(true));
+    for (const waiter of ready) {
+      if (waiter.timer !== null) clearTimeout(waiter.timer);
+      waiter.resolve(true);
+    }
   }
 
-  waitFor(pattern) {
+  waitFor(pattern, { timeoutMs = 30000 } = {}) {
     if (this.closed) return Promise.resolve(false);
     if (matches(pattern, this.text)) return Promise.resolve(true);
-    return new Promise((resolve) => this.waiters.push({ pattern, resolve }));
+    return new Promise((resolve) => {
+      const waiter = { pattern, resolve, timer: null };
+      if (timeoutMs > 0) {
+        waiter.timer = setTimeout(() => {
+          const index = this.waiters.indexOf(waiter);
+          if (index >= 0) this.waiters.splice(index, 1);
+          resolve(false);
+        }, timeoutMs);
+      }
+      this.waiters.push(waiter);
+    });
   }
 
   close() {
     this.closed = true;
-    for (const { resolve } of this.waiters) resolve(false);
+    for (const waiter of this.waiters) {
+      if (waiter.timer !== null) clearTimeout(waiter.timer);
+      waiter.resolve(false);
+    }
     this.waiters.length = 0;
   }
 }
@@ -48,10 +64,10 @@ export class CtssOutput {
  * Type the reconstructed disk's public demonstration credentials, then stop
  * at command level so the visitor still chooses ELIZA and its script.
  */
-export async function logInToCtss(output, typeLine) {
+export async function logInToCtss(output, typeLine, { timeoutMs = 30000 } = {}) {
   for (const step of LOGIN) {
-    if (!(await output.waitFor(step.prompt))) return false;
+    if (!(await output.waitFor(step.prompt, { timeoutMs }))) return false;
     if (!(await typeLine(step.line))) return false;
   }
-  return output.waitFor(COMMAND_PROMPT);
+  return output.waitFor(COMMAND_PROMPT, { timeoutMs });
 }

@@ -12,7 +12,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { Machine } from '../src/machine.js';
-import { CTLR, CTLW, SNS, CPYD, WTR, SMS, INHIBIT_ATTENTION1 } from '../src/channel9.js';
+import { CTLR, CTLW, SNS, CPYD, WTR, SMS, INHIBIT_ATTENTION1, IO_CHECK } from '../src/channel9.js';
 import {
   CommunicationsController, CONSOLE_LINE, VALID_LINE, END_OF_MEDIUM,
   INTERRUPT, QUIT, SENSE,
@@ -304,4 +304,36 @@ test('sense reports that there is data waiting', () => {
   runChannel(channel, 400);
 
   assert.equal(core.hi[800] & SENSE.DATA_READY, SENSE.DATA_READY);
+});
+
+test('zero-count write CPYD and undersized read CPYD disconnect cleanly', () => {
+  const { channel, comm, core } = commMachine();
+  enable(comm, channel, core);
+
+  // Zero-count write stops while controller is still in WRITE_FIRST.
+  put(core, 410, cmd(SMS, 0, INHIBIT_ATTENTION1));
+  put(core, 411, cmd(CTLW, 0o20000, 0));
+  put(core, 412, cmd(CPYD, 0, 700));
+  put(core, 413, cmd(WTR, 0, 0));
+  runChannel(channel, 410);
+  assert.equal(channel.state, 0, 'zero-count write CPYD reaches WTR');
+  assert.equal(channel.transferring, false);
+
+  // Undersized read stops while controller is still in READ_SEND, then SNS
+  // must read clean sense words without stale prefetched data or IO_CHECK.
+  comm.typeLine(CONSOLE_LINE, 'HELLO WORLD');
+  put(core, 420, cmd(SMS, 0, INHIBIT_ATTENTION1));
+  put(core, 421, cmd(CTLR, 0o20000, 0));
+  put(core, 422, cmd(CPYD, 1, 820));
+  put(core, 423, cmd(SNS, 0, 0));
+  put(core, 424, cmd(CPYD, 2, 830));
+  put(core, 425, cmd(WTR, 0, 0));
+  runChannel(channel, 420);
+  assert.equal(channel.state, 0, 'undersized read CPYD + SNS reaches WTR');
+  assert.equal(channel.transferring, false);
+  assert.equal(channel.condition & IO_CHECK, 0, 'no IO_CHECK after short read');
+  assert.equal(core.hi[830], SENSE.INPUT_BUFFER_FREE, 'sense word 0 is clean');
+  assert.equal(core.lo[830], 0);
+  assert.equal(core.hi[831], 0);
+  assert.equal(core.lo[831], 0);
 });

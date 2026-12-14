@@ -14,7 +14,7 @@
 import { Typewriter } from './typewriter.js?v=712b79ea9ec2';
 import { Sound } from './sound.js';
 import { acceptCharacter } from './input.js';
-import { LiveLine } from './live.js?v=d526285261de';
+import { LiveLine } from './live.js?v=28d70a3ed272';
 import { CtssOutput, logInToCtss } from './ctss-login.js';
 import {
   MODES, VERSIONS, LINE_DOWN, needsVersion, previousScreen, liveLineAvailable,
@@ -33,7 +33,7 @@ const ENGINES = {
   rewrite: () => import('../modes/rewrite/eliza.js'),
   port: () => import('../modes/port/eliza.js'),
   port1966: () => import('../modes/port/eliza-1966.js?v=a8d4ea40121f'),
-  extended: () => import('../modes/extended/engine.js?v=1f0b482b0715'),
+  extended: () => import('../modes/extended/engine.js?v=70a22dfa15af'),
   encoder: () => import('../modes/extended/encoder.js?v=9fcda4c84c96'),
   semantics: () => import('../modes/extended/semantics.js'),
 };
@@ -51,7 +51,7 @@ function prefetchEngines() {
 }
 
 /** Extended ships its own richer script rather than reading an archive tape. */
-const EXTENDED_SCRIPT_URL = new URL('../modes/extended/script.json?v=b61d33232ddd', import.meta.url);
+const EXTENDED_SCRIPT_URL = new URL('../modes/extended/script.json?v=a95e36a35a4e', import.meta.url);
 
 /**
  * The family example vectors, emitted by `npm run vendor` beside the model.
@@ -60,7 +60,7 @@ const EXTENDED_SCRIPT_URL = new URL('../modes/extended/script.json?v=b61d33232dd
  * worker instead. Either way the vectors must come from the model the worker
  * actually loaded, which is checked below before they are used.
  */
-const EXTENDED_VECTORS_URL = new URL('../modes/extended/vendor/families.vectors.json?v=97522b04b3ee', import.meta.url);
+const EXTENDED_VECTORS_URL = new URL('../modes/extended/vendor/families.vectors.json?v=3bc2816b6830', import.meta.url);
 
 let encoderInitialization = null;
 
@@ -78,7 +78,7 @@ const TAPES = {
 /** Each machine image has its own compiled ELIZA and script 100. */
 const MACHINE_PACKS = {
   '1965b': new URL('../modes/emulate/ctss-dasd.pack?v=7a9554beb1da', import.meta.url),
-  '1966': new URL('../modes/emulate/ctss-1966-dasd.pack?v=5c7e997967d4', import.meta.url),
+  '1966': new URL('../modes/emulate/ctss-1966-dasd.pack?v=d0087821c6f2', import.meta.url),
 };
 
 const form = document.getElementById('form');
@@ -295,8 +295,8 @@ portGuideDismiss.addEventListener('click', () => {
 });
 
 /** The desk's own answer when the line was up a moment ago and is not now. */
-function lineDown() {
-  note.textContent = LINE_DOWN;
+function lineDown(message = LINE_DOWN) {
+  note.textContent = message;
   note.hidden = false;
   return 'modes';
 }
@@ -474,7 +474,7 @@ async function session(mode, version, line) {
   try {
     let how = await Promise.race([given, answer]);
     if (how === 'hangup') how = await given;
-    return how === 'down' ? lineDown() : previousScreen('paper', mode);
+    return how === 'down' ? lineDown(line?.error || LINE_DOWN) : previousScreen('paper', mode);
   } catch (error) {
     console.error(error);
     note.textContent = 'The session stopped. Choose a mode to try again.';
@@ -510,6 +510,8 @@ async function converseScript(mode, version, mine, printer) {
   await printer.print(session.greeting);
   if (mine === generation) announce(session.greeting);
   await printer.newline(2);
+  if (mine !== generation) return 'back';
+  session.warm?.();
 
   if (session.status) {
     await printer.print(`    ${session.status}`);
@@ -606,7 +608,13 @@ async function converseLive(line, mine, printer, signal) {
     await printer.print(text);
     await printer.newline();
     return mine === generation && line.send(text);
-  }).then((ok) => (ok ? 'logged-in' : 'hangup'));
+  }).then((ok) => {
+    if (ok) return 'logged-in';
+    if (mine !== generation) return 'back';
+    if (line.state === 'closed') return 'hangup';
+    line.error = 'CTSS did not answer the login prompt';
+    return 'down';
+  });
 
   const loginOutcome = await Promise.race([login, hungUp]);
   if (loginOutcome !== 'logged-in') {
@@ -719,8 +727,11 @@ async function openExtended(mine) {
     blankLineEnds: false,
     encoder: null,
     modelSpace: null,
-    encoderState: 'loading',
+    encoderState: 'idle',
     generation: mine,
+    warm() {
+      warmEncoder(script, eliza, session, scriptSha256);
+    },
     async respond(text) {
       if (!this.encoder || !this.encoder.ready) return eliza.respond(text);
       return eliza.respondWithSemantics(text, async (query) => {
@@ -733,7 +744,6 @@ async function openExtended(mine) {
   };
 
   setEncoderState(session, session.encoderState);
-  warmEncoder(script, eliza, session, scriptSha256);
   return session;
 }
 
@@ -785,6 +795,7 @@ async function sharedEncoder(EncoderClient) {
  * the conversation already works without this.
  */
 async function warmEncoder(script, eliza, session, scriptSha256) {
+  if (session.generation !== generation) return;
   // Opt out for a cold profile or a metered connection: ?encoder=off
   const off = new URLSearchParams(window.location.search).get('encoder') === 'off';
   if (off) {
@@ -792,11 +803,14 @@ async function warmEncoder(script, eliza, session, scriptSha256) {
     return;
   }
 
+  setEncoderState(session, 'loading');
   try {
     const [{ EncoderClient, familyVectors, vectorsAreCompatible }, { SemanticIndex }] = await Promise.all([
       ENGINES.encoder(), ENGINES.semantics(),
     ]);
+    if (session.generation !== generation) return;
     const { client, state, error } = await sharedEncoder(EncoderClient);
+    if (session.generation !== generation) return;
     if (!client) {
       setEncoderState(session, state, error);
       return;
@@ -807,12 +821,20 @@ async function warmEncoder(script, eliza, session, scriptSha256) {
     // came from this exact model at this exact revision, because a vector is
     // meaningless outside the space that produced it and a wrong-space score
     // still looks like a score.
-    const vectors = (await vendoredVectors(client, scriptSha256, vectorsAreCompatible))
-      ?? (await familyVectors(script, (texts) => client.embedMany(texts)));
+    let vectors = await vendoredVectors(client, scriptSha256, vectorsAreCompatible);
+    if (session.generation !== generation) return;
+    if (!vectors) {
+      vectors = await familyVectors(script, async (texts) => {
+        if (session.generation !== generation) throw new Error('session closed');
+        return client.embedMany(texts);
+      });
+    }
+    if (session.generation !== generation) return;
     session.modelSpace = new SemanticIndex(script, { vectors });
     session.encoder = client;
     setEncoderState(session, 'ready');
   } catch (error) {
+    if (session.generation !== generation) return;
     setEncoderState(session, 'failed', error);
   }
 }

@@ -2,7 +2,7 @@
   "meta": {
     "name": "ELIZA EXTENDED",
     "lineage": "1966 DOCTOR (Weizenbaum, CACM). Extension of the 1966 design, not a reconstruction.",
-    "version": "0.0.7",
+    "version": "0.0.8",
     "note": "Keyed on literal words and tags. Every capture is a matched text span, never an inferred meaning. The semantic index may only suggest a family to try; it never fills a slot."
   },
 
@@ -211,7 +211,7 @@
     "SLEEP": ["sleep", "insomnia", "awake", "wake", "waking", "nightmare", "dream", "bed", "rest", "nap", "bedtime", "alarm", "tired", "yawn"],
     "BODY": ["aches", "cramp", "body", "chest", "stomach", "back", "head", "joints", "muscles", "breathing", "heart", "racing", "palpitations", "appetite", "weight", "shaking", "trembling", "sweating", "nausea", "dizzy", "dizziness", "lightheaded", "fatigue"],
     "SICK": ["sick", "ill", "nauseous", "fever", "feverish", "chills", "cough", "coughing", "cold", "flu", "headache", "migraine", "achy", "achey", "sore", "virus", "infection", "drowsy", "drowsiness", "fatigued", "unwell", "crummy", "lousy", "run-down", "rundown", "congestion", "congested", "vomiting", "throwing-up", "diarrhea", "sneezing", "sinus", "throat", "tonsils", "earache", "rash", "hives", "antibiotics", "doctor", "appointment", "prescription", "medicine", "medication", "pills", "diagnosis", "symptoms", "symptom", "contagious", "recovering", "recovery", "quarantine"],
-    "YES": ["yes", "yeah", "yep", "yup", "sure", "right", "correct", "true", "definitely", "absolutely", "exactly", "agreed", "indeed", "positive", "certainly", "of-course", "confirm", "affirmative", "mm-hmm", "uh-huh", "totally", "obviously", "always", "forever"],
+    "YES": ["yes", "yeah", "yep", "yup", "sure", "right", "correct", "true", "definitely", "absolutely", "exactly", "agreed", "indeed", "positive", "certainly", "of-course", "confirm", "affirmative", "mm-hmm", "uh-huh", "totally", "obviously"],
     "NO": ["no", "nope", "nah", "wrong", "negative", "disagree", "denied", "denies"],
     "BARE_NEGATION": ["never", "none", "not", "nothing", "nobody", "nowhere", "cannot", "refuse", "refuses"],
     "SELF_BLAME": ["worthless", "useless", "hopeless", "failure", "stupid", "pathetic", "broken", "damaged", "crazy", "insane", "terrible-person", "bad-person", "loser"],
@@ -228,7 +228,7 @@
     "SORRY": ["sorry", "apologize", "apologise", "apology", "apologies", "regret", "forgive"],
     "LAUGH": ["laugh", "laughing", "laughed", "joke", "joking", "funny", "hilarious", "lol", "lmao", "giggle", "giggling"],
     "CRY": ["cry", "crying", "cried", "tears", "weeping", "wept", "sob", "sobbing", "burst-into-tears", "break-down"],
-    "DEATH": ["death", "died", "dying", "dead", "passed", "funeral", "grieving", "grief", "loss", "lost", "mourn", "mourning", "passed-away"],
+    "DEATH": ["death", "died", "dying", "dead", "funeral", "grieving", "grief", "mourn", "mourning", "passed-away"],
     "SUBSTANCES": ["drinking", "drunk", "alcohol", "beer", "wine", "liquor", "drugs", "drug", "smoking", "smoke", "cigarettes", "vaping", "vape", "pot", "weed", "marijuana", "cocaine", "heroin", "stoned", "wasted", "hangover", "intoxicated", "sober", "relapse", "relapsed", "blackout", "blacked-out", "wasted-again"]
   },
 
@@ -760,8 +760,31 @@
             }
           ],
           "rank": 36,
+          "keywords": ["lost"],
           "tags": ["DEATH"],
           "patterns": [
+            {
+              "match": ["0", "lost", "my", "{lost:/FAMILY}", "0"],
+              "unnegated": ["lost"],
+              "templates": [
+                "What do you miss most about your {lost}?",
+                "How long has it been since you lost your {lost}?",
+                "Who do you talk to about your {lost}?"
+              ],
+              "remember": "{lost}",
+              "context": { "topic": "grief", "expect": ["YES", "NO"] }
+            },
+            {
+              "match": ["0", "lost", "my", "{lost:/PARTNER}", "0"],
+              "unnegated": ["lost"],
+              "templates": [
+                "What do you miss most about your {lost}?",
+                "How long has it been since you lost your {lost}?",
+                "Who do you talk to about your {lost}?"
+              ],
+              "remember": "{lost}",
+              "context": { "topic": "grief", "expect": ["YES", "NO"] }
+            },
             {
               "match": ["0", "{lost:/DEATH}", "0"],
               "unnegated": ["lost"],
@@ -1054,7 +1077,7 @@
           "tags": ["YES"],
           "patterns": [
             {
-              "match": ["0", "/YES", "0"],
+              "match": ["/YES", "0"],
               "requires": "expect",
               "templates": [
                 "Then {lastTopic} is worth staying with. Say more about it.",
@@ -1071,7 +1094,7 @@
           "tags": ["NO"],
           "patterns": [
             {
-              "match": ["0", "/NO", "0"],
+              "match": ["/NO", "0"],
               "requires": "expect",
               "templates": [
                 "Then let us leave {lastTopic} for now. What else is on your mind?",

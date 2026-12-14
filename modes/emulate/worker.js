@@ -40,7 +40,7 @@ import { CardReader, CardPunch } from './src/devices/reader.js';
 import { ChronologClock } from './src/devices/chrono.js';
 import { TapeUnit } from './src/devices/tape.js';
 import { DrumChannel, DrumControl } from './src/devices/drum.js';
-import { CommunicationsController, CONSOLE_LINE } from './src/devices/comm.js?v=903e15244d4a';
+import { CommunicationsController, CONSOLE_LINE } from './src/devices/comm.js?v=531e2997abfd';
 import { unpackPacked } from './unpack.js';
 import { MachinePacer } from './pacing.js';
 

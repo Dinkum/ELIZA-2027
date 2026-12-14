@@ -142,3 +142,79 @@ test('a worker boot error fails boot instead of handing over blank paper', async
     globalThis.fetch = originalFetch;
   }
 });
+
+test('boot fails cleanly when a download stream stalls', async () => {
+  const originalWorker = globalThis.Worker;
+  const originalFetch = globalThis.fetch;
+  globalThis.Worker = class {
+    constructor() {
+      queueMicrotask(() => this.onmessage?.({ data: { type: 'ready' } }));
+    }
+
+    postMessage() {}
+    terminate() {}
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('pack')) {
+      const stalled = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2]));
+        },
+      });
+      return new Response(stalled, { headers: { 'content-length': '100' } });
+    }
+    return new Response(new Uint8Array([5, 6]), { headers: { 'content-length': '2' } });
+  };
+
+  try {
+    const errors = [];
+    const line = new LiveLine('worker.js');
+    assert.equal(await line.connect({ onError: (message) => errors.push(message) }), true);
+    assert.equal(await line.boot('disk.pack', 'cmd.cbn', { fetchTimeoutMs: 40 }), false);
+    assert.equal(line.error, 'the disk image download timed out');
+    assert.deepEqual(errors, ['the disk image download timed out']);
+  } finally {
+    if (originalWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = originalWorker;
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('boot fails cleanly when the card deck download stream stalls', async () => {
+  const originalWorker = globalThis.Worker;
+  const originalFetch = globalThis.fetch;
+  let posted = 0;
+  globalThis.Worker = class {
+    constructor() {
+      queueMicrotask(() => this.onmessage?.({ data: { type: 'ready' } }));
+    }
+
+    postMessage() { posted += 1; }
+    terminate() {}
+  };
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('cmd')) {
+      const stalled = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1]));
+        },
+      });
+      return new Response(stalled, { headers: { 'content-length': '80' } });
+    }
+    return new Response(new Uint8Array([1, 2, 3, 4]), { headers: { 'content-length': '4' } });
+  };
+
+  try {
+    const errors = [];
+    const line = new LiveLine('worker.js');
+    assert.equal(await line.connect({ onError: (message) => errors.push(message) }), true);
+    assert.equal(await line.boot('disk.pack', 'cmd.cbn', { fetchTimeoutMs: 40 }), false);
+    assert.equal(posted, 0, 'truncated cmd must never be posted to the worker');
+    assert.equal(line.error, 'the disk image download timed out');
+    assert.deepEqual(errors, ['the disk image download timed out']);
+  } finally {
+    if (originalWorker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = originalWorker;
+    globalThis.fetch = originalFetch;
+  }
+});

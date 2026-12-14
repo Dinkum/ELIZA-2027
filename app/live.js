@@ -17,7 +17,7 @@ export class LiveLine {
   /**
    * @param {string|URL} [workerUrl]  where the machine's worker lives
    */
-  constructor(workerUrl = new URL('../modes/emulate/worker.js?v=2423b2b976c4', import.meta.url)) {
+  constructor(workerUrl = new URL('../modes/emulate/worker.js?v=54f72c2a032c', import.meta.url)) {
     this.workerUrl = workerUrl;
     this.state = 'closed';
     this.worker = null;
@@ -132,20 +132,49 @@ export class LiveLine {
    * @param {string|URL} cmdUrl    the card reader image CTSS expects at boot
    * @returns {Promise<boolean>} whether the machine took the job
    */
-  async boot(packUrl, cmdUrl) {
+  async boot(packUrl, cmdUrl, { fetchTimeoutMs = 30000 } = {}) {
     if (!this.worker) return false;
     const worker = this.worker;
     const { signal } = this.lifetime;
+    const fetchAbort = new AbortController();
+    let fetchTimedOut = false;
+    let idleTimer = null;
+    const onLifetimeAbort = () => fetchAbort.abort();
+    signal.addEventListener('abort', onLifetimeAbort, { once: true });
+    const clearIdle = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+    const resetIdle = () => {
+      clearIdle();
+      if (fetchTimeoutMs > 0) {
+        idleTimer = setTimeout(() => {
+          fetchTimedOut = true;
+          fetchAbort.abort();
+        }, fetchTimeoutMs);
+      }
+    };
+
     try {
-      const [packResponse, cmdResponse] = await Promise.all([fetch(packUrl, { signal }), fetch(cmdUrl, { signal })]);
+      resetIdle();
+      const [packResponse, cmdResponse] = await Promise.all([
+        fetch(packUrl, { signal: fetchAbort.signal }),
+        fetch(cmdUrl, { signal: fetchAbort.signal }),
+      ]);
       if (!packResponse.ok) throw new Error(`pack ${packResponse.status}`);
       if (!cmdResponse.ok) throw new Error(`cmd ${cmdResponse.status}`);
 
       const total = Number(packResponse.headers?.get?.('content-length')) || 0;
       const pack = await readResponse(packResponse, (received) => {
+        resetIdle();
         this.onProgress?.({ type: 'progress', stage: 'fetch', received, total });
-      });
-      const cmd = await cmdResponse.arrayBuffer();
+      }, fetchAbort.signal);
+      resetIdle();
+      const cmd = await readResponse(cmdResponse, () => resetIdle(), fetchAbort.signal);
+      clearIdle();
+      if (fetchAbort.signal.aborted) throw new Error('aborted');
       if (signal.aborted || this.worker !== worker) return false;
       if (!total) {
         this.onProgress?.({ type: 'progress', stage: 'fetch', received: pack.byteLength, total: pack.byteLength });
@@ -170,11 +199,16 @@ export class LiveLine {
         worker.postMessage({ type: 'boot', pack, cmd }, [pack, cmd]);
       });
     } catch (error) {
-      if (signal.aborted) return false;
-      this.error = error?.message ?? String(error);
+      if (signal.aborted && !fetchTimedOut) return false;
+      this.error = fetchTimedOut
+        ? 'the disk image download timed out'
+        : (error?.message ?? String(error));
       this.close();
       this.onError?.(this.error);
       return false;
+    } finally {
+      clearIdle();
+      signal.removeEventListener('abort', onLifetimeAbort);
     }
   }
 
@@ -215,18 +249,26 @@ export class LiveLine {
   }
 }
 
-async function readResponse(response, onProgress) {
+async function readResponse(response, onProgress, signal) {
   if (!response.body?.getReader) return response.arrayBuffer();
 
   const reader = response.body.getReader();
+  const onAbort = () => { reader.cancel().catch(() => {}); };
+  signal?.addEventListener('abort', onAbort, { once: true });
   const chunks = [];
   let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.byteLength;
-    onProgress(received);
+  try {
+    for (;;) {
+      if (signal?.aborted) throw new Error('aborted');
+      const { done, value } = await reader.read();
+      if (signal?.aborted) throw new Error('aborted');
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      onProgress(received);
+    }
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
   }
 
   const bytes = new Uint8Array(received);

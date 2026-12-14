@@ -157,12 +157,62 @@ test('TDC counts down and falls through at zero', () => {
 test('LCC and ICC put the counter into the assembly register', () => {
   const { channel, core } = machine9();
   put(core, 100, cmd(LCC, 0, 0o52));
-  // ICC with condition select 2 writes byte 4 of AR.
+  // ICC with condition select 1..6 writes AR character 0..5 (leftmost first).
   put(core, 101, cmd(ICC, 2 << 12, 0));
   put(core, 102, cmd(WTR, 0, 0));
   runChannel(channel, 100);
   assert.equal(channel.lcc, 0o52);
-  assert.equal(channel.getByte(4), 0o52);
+  assert.equal(channel.getByte(1), 0o52);
+});
+
+test('ICC select 0 loads masked SMS into AR and clears upper bits', () => {
+  const { channel, core } = machine9();
+  channel.arHi = 0o777777;
+  channel.arLo = 0o777777;
+  put(core, 100, cmd(SMS, 0, 0o177));
+  put(core, 101, cmd(ICC, 0, 0));
+  put(core, 102, cmd(WTR, 0, 0));
+  runChannel(channel, 100);
+  assert.equal(channel.arHi, 0);
+  assert.equal(channel.arLo, 0o137);
+});
+
+test('TCM selects AR characters 1..6 left-to-right', () => {
+  const { channel, core } = machine9();
+  // Put 0o23 into character 0 (select 1) and 0o45 into character 5 (select 6).
+  channel.arHi = 0o230000;
+  channel.arLo = 0o000045;
+  put(core, 100, cmd(TCM, (1 << 12) | 0o23, 110));
+  put(core, 101, cmd(WTR, 0, 0));
+  put(core, 110, cmd(TCM, (6 << 12) | 0o45, 120));
+  put(core, 111, cmd(WTR, 0, 0));
+  put(core, 120, cmd(TWT, 0, 0));
+  runChannel(channel, 100);
+  assert.equal(channel.trapPending, true);
+});
+
+test('TCH updates ccore from the command word B-core bit', () => {
+  const { channel, core } = machine9();
+  put(core, 100, cmd(TCH, 0, 200, { bcore: true }));
+  // Place TWT in B-core at 200 and WTR in A-core at 200.
+  put(core, 200, cmd(WTR, 0, 0));
+  put(core, 0o100000 + 200, cmd(TWT, 0, 0));
+  runChannel(channel, 100);
+  assert.equal(channel.ccore, 0o100000);
+  assert.equal(channel.trapPending, true);
+});
+
+test('SCD stores LCC, CIND, and interrupt pending in s709 layout', () => {
+  const { machine, channel, core } = machine9();
+  channel.lcc = 0o52;
+  channel.condition = ATTENTION1 | UNUSUAL_END; // 0o14
+  channel.interruptRequest = true;
+  channel.sms = 0o177;
+  channel.car = 0o1234;
+  machine.cpu.y = 400;
+  channel.diagnose(machine.cpu);
+  assert.equal(core.hi[400], 0o521402);
+  assert.equal(core.lo[400], 0);
 });
 
 test('LAR and SAR move a word between core and the assembly register', () => {

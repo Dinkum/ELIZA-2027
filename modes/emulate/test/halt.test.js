@@ -145,7 +145,8 @@ test('HPR stops and a start resumes at the next instruction', () => {
 });
 
 test('the interval timer restarts a halted processor', () => {
-  const machine = build(`
+  const machine = new Machine({ channels: 4 });
+  const image = assembleInto(machine.core, `
          ORG   100
          RDS   641
          RCHA  CMD
@@ -155,14 +156,15 @@ test('the interval timer restarts a halted processor', () => {
   TICKED CLA   SEVEN
          STO   OUT
          HTR   0
-  MASK   OCT   000000000001
+  MASK   OCT   000000400000
   SEVEN  OCT   000000000007
   OUT    OCT   000000000000
   CMD    IOCP  BUF,0,30000
   BUF    OCT   0
          ORG   7
          TRA   TICKED
-  `, { channels: 4 });
+  `);
+  machine.start(image.start);
 
   // Keep the channel in operation: a bare selection does not count — only a
   // running command list does — so the device feeds a read that never ends.
@@ -176,12 +178,71 @@ test('the interval timer restarts a halted processor', () => {
     atLoadPoint: false,
   });
   machine.clockRunning = true;
-  // Location 5 is the interval timer: counted up to zero for a trap. Make
-  // the next tick carry it over.
-  machine.core.lo[0o5] = ADDR;
+  // Location 5 is the 35-bit interval timer: counted up to zero for a trap.
+  // Make the next tick carry it over.
+  machine.core.hi[0o5] = 0o377777;
+  machine.core.lo[0o5] = 0o777777;
   machine.cyclesToTick = 10;
 
   machine.run(STEP_LIMIT);
-  assert.equal(word(machine.core, 0o155), '000000000007');
+  assert.equal(word(machine.core, image.symbols.get('OUT')), '000000000007');
   assert.equal(machine.running, false);
+});
+
+test('a latched clock trap delivers on the first cycle after inhibit clears under bit 17', () => {
+  const machine = new Machine({ channels: 4 });
+  const image = assembleInto(machine.core, `
+         ORG   100
+         ENB   MASK
+         CLA   ONE
+         CLA   ONE
+         CLA   ONE
+         HTR   0
+  TICKED CLA   NINE
+         STO   OUT
+         HTR   0
+  MASK   OCT   000000400000
+  ONE    OCT   000000000001
+  NINE   OCT   000000000011
+  OUT    OCT   000000000000
+         ORG   7
+         TRA   TICKED
+  `);
+  machine.start(image.start);
+  machine.clockRunning = true;
+  machine.cpu.clockPending = true;
+  // Far from the next timer tick: delivery must happen from the latched flag,
+  // not wait 5,800 cycles for tick() to run again.
+  machine.cyclesToTick = 50000;
+
+  machine.run(20);
+  assert.equal(word(machine.core, image.symbols.get('OUT')), '000000000011');
+  assert.equal(machine.running, false);
+});
+
+test('channel A check enable bit does not arm the interval timer', () => {
+  const machine = new Machine({ channels: 4 });
+  const image = assembleInto(machine.core, `
+         ORG   100
+         ENB   MASK
+         CLA   ONE
+         CLA   ONE
+         HTR   0
+  TICKED CLA   NINE
+         STO   OUT
+         HTR   0
+  MASK   OCT   000001000000
+  ONE    OCT   000000000001
+  NINE   OCT   000000000011
+  OUT    OCT   000000000000
+         ORG   7
+         TRA   TICKED
+  `);
+  machine.start(image.start);
+  machine.clockRunning = true;
+  machine.cpu.clockPending = true;
+  machine.cyclesToTick = 50000;
+
+  machine.run(20);
+  assert.equal(word(machine.core, image.symbols.get('OUT')), '000000000000');
 });

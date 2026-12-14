@@ -135,15 +135,21 @@ function unrle(raw, total) {
   let wi = 0;
   let i = 0;
   while (i < raw.length) {
+    if (i + 3 > raw.length) throw new RangeError('Truncated RLE header in disk pack');
     const kind = raw[i];
     const len = (raw[i + 1] << 8) | raw[i + 2];
     i += 3;
+    if (len === 0) throw new RangeError('Zero-length RLE run in disk pack');
+    if (wi + len > total) throw new RangeError('RLE run exceeds track size in disk pack');
     if (kind === 0) {
       wi += len;
-    } else {
-      for (let j = 0; j < len; j++) out[wi + j] = raw[i + j];
+    } else if (kind === 1) {
+      if (i + len > raw.length) throw new RangeError('Truncated RLE literal run in disk pack');
+      out.set(raw.subarray(i, i + len), wi);
       wi += len;
       i += len;
+    } else {
+      throw new RangeError(`Unknown RLE opcode ${kind} in disk pack`);
     }
   }
   return out;

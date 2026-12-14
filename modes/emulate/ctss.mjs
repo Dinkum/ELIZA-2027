@@ -19,7 +19,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Machine } from './src/machine.js';
 import { loadFromDisk, loadFromTape } from './src/boot.js';
 import { FileControl, DiskModule } from './src/devices/disk.js';
@@ -32,17 +32,39 @@ import { DrumChannel, DrumControl } from './src/devices/drum.js';
 import { CommunicationsController, CONSOLE_LINE } from './src/devices/comm.js';
 import { octal, octal5, CORE_SIZE, HALF } from './src/word.js';
 
-const DASD = process.argv[2];
-const BUDGET = Number(process.argv[3] || 20_000_000);
-const TRACE_AT = process.argv[4] ? parseInt(process.argv[4], 8) : -1;
-const CMD = process.argv[5];
+const positional = [];
+let saveDir = null;
+const rawArgs = process.argv.slice(2);
+for (let i = 0; i < rawArgs.length; i++) {
+  const arg = rawArgs[i];
+  if (arg === '--save-dir') {
+    saveDir = rawArgs[++i] ?? '';
+    if (!saveDir) {
+      console.error('--save-dir requires a directory path');
+      process.exit(1);
+    }
+  } else if (arg.startsWith('--save-dir=')) {
+    saveDir = arg.slice('--save-dir='.length);
+    if (!saveDir) {
+      console.error('--save-dir requires a directory path');
+      process.exit(1);
+    }
+  } else {
+    positional.push(arg);
+  }
+}
+
+const DASD = positional[0];
+const BUDGET = Number(positional[1] || 20_000_000);
+const TRACE_AT = positional[2] ? parseInt(positional[2], 8) : -1;
+const CMD = positional[3];
 // The console sense switches, spelled the way s709's run command files do:
 // `sw1` flips switch one, `ssw=020` sets the whole six-bit mask. runctss.cmd
 // boots CTSS with `sw2`, which the supervisor reads with SWT2 to keep the
 // daemon user from logging itself in.
 let ssw = 0;
 const tapeArgs = new Map();
-for (const arg of process.argv.slice(6)) {
+for (const arg of positional.slice(4)) {
   if (/^sw[1-6]$/.test(arg)) ssw ^= 0o40 >>> (Number(arg[2]) - 1);
   else if (arg.startsWith('ssw=')) ssw = parseInt(arg.slice(4), 8);
   else if (/^[ab][1-9][rws]?=/.test(arg)) tapeArgs.set(arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1));
@@ -50,10 +72,20 @@ for (const arg of process.argv.slice(6)) {
   else if (arg === 'tape') tapeArgs.set('boot', 'tape');
 }
 if (!DASD) {
-  console.error('usage: node modes/emulate/ctss.mjs dasd-dir|DISK1.BIN [instructions] [trace-from-octal-ic] [cmd.cbn] [swN|ssw=mask]');
+  console.error('usage: node modes/emulate/ctss.mjs [--save-dir=out-dir] dasd-dir|DISK1.BIN [instructions] [trace-from-octal-ic] [cmd.cbn] [swN|ssw=mask]');
   process.exit(1);
 }
 const dir = basename(DASD).includes('.') ? dirname(DASD) : DASD;
+if (saveDir) {
+  if (resolve(saveDir) === resolve(dir)) {
+    console.error('--save-dir must point to a different directory than the source disks');
+    process.exit(1);
+  }
+  if (existsSync(saveDir)) {
+    console.error(`--save-dir must not already exist: ${saveDir}`);
+    process.exit(1);
+  }
+}
 
 const machine = new Machine({ channels: 8, types: { 2: '7909', 4: '7909' } });
 const cpu = machine.cpu;
@@ -90,8 +122,12 @@ machine.channels[2].attach(0, control);
 
 // --- Channel G: the two 7289 drums -----------------------------------------
 const drums = new DrumControl();
-drums.mount(0, readFileSync(join(dir, 'DRUM2.BIN')));
-drums.mount(1, readFileSync(join(dir, 'DRUM3.BIN')));
+const drumImages = [
+  { name: 'DRUM2.BIN', bytes: readFileSync(join(dir, 'DRUM2.BIN')) },
+  { name: 'DRUM3.BIN', bytes: readFileSync(join(dir, 'DRUM3.BIN')) },
+];
+drums.mount(0, drumImages[0].bytes);
+drums.mount(1, drumImages[1].bytes);
 const drumChannel = new DrumChannel(6, drums);
 drumChannel.connect(machine.core);
 machine.channels[6] = drumChannel;
@@ -116,7 +152,7 @@ for (const [name, unit] of [['A3', 3], ['A9', 9]]) {
 // tapes the CTSS kit boots — extract, setup, salvager — all work this way.
 const outputTapes = [];
 for (const [key, file] of tapeArgs) {
-  if (key === 'boot') continue;
+  if (key === 'boot' || key === 'er') continue;
   const channel = key[0] === 'a' ? machine.channels[0] : machine.channels[1];
   const unit = Number(key[1]);
   const tape = new TapeUnit(key.toUpperCase());
@@ -204,15 +240,23 @@ for (const [tape, file] of outputTapes) {
   writeFileSync(file, Buffer.from(tape.toTap()));
   console.log(`${tape.name} -> ${file} (${tape.records.length} records)`);
 }
-// Whatever the machine wrote on its disks goes back into the container
-// images it was loaded from.
-for (const image of mountedImages) {
-  let tracks = 0;
-  for (let m = 0; m < image.modules.length; m++) {
-    for (let a = 0; a < image.geometry.accesses; a++) {
-      tracks += storeContainer(image.bytes, image.modules[m], { module: m, access: a });
+// Source disk images stay read-only unless --save-dir requests a new copy.
+if (saveDir) {
+  mkdirSync(saveDir, { recursive: true });
+  for (const image of mountedImages) {
+    let tracks = 0;
+    for (let m = 0; m < image.modules.length; m++) {
+      for (let a = 0; a < image.geometry.accesses; a++) {
+        tracks += storeContainer(image.bytes, image.modules[m], { module: m, access: a });
+      }
     }
+    const out = join(saveDir, basename(image.file));
+    writeFileSync(out, image.bytes, { flag: 'wx' });
+    console.log(`${out} <- ${tracks} tracks`);
   }
-  writeFileSync(image.file, image.bytes);
-  console.log(`${basename(image.file)} <- ${tracks} tracks`);
+  for (const drum of drumImages) {
+    const out = join(saveDir, drum.name);
+    writeFileSync(out, drum.bytes, { flag: 'wx' });
+    console.log(`${out} <- ${drum.bytes.length} bytes`);
+  }
 }

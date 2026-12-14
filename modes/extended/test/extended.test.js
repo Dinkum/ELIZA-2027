@@ -754,3 +754,62 @@ test('memory stays small over a long session', () => {
   // The cap drops already-recalled entries first, so nothing unread was lost.
   assert.ok(eliza.memory.some((m) => !m.used) || eliza.memory.every((m) => m.used));
 });
+
+test('Object.prototype keys like constructor do not crash normalize or flip', () => {
+  const eliza = fresh();
+  const reply = eliza.respond('I work as a constructor');
+  assert.equal(typeof reply, 'string');
+  assert.ok(reply.length > 0);
+  const protoReply = eliza.respond('My boss said toString valueOf __proto__ constructor');
+  assert.equal(typeof protoReply, 'string');
+  assert.ok(protoReply.length > 0);
+});
+
+test('multi-sentence inputs stay bound to the sentence carrying the topic', () => {
+  const sleep = fresh();
+  sleep.respond('I left. I cannot sleep.');
+  assert.equal(winningFamily(sleep), 'SLEEP_TIRED');
+  assert.deepEqual(sleep.memory.map((m) => m.text), ['I cannot sleep']);
+
+  const work = fresh();
+  work.respond('The bus was late. My job is stressful.');
+  assert.equal(winningFamily(work), 'WORK_STRESS');
+  assert.deepEqual(work.memory.map((m) => m.text), ['My job is stressful']);
+
+  const partner = fresh();
+  const reply = partner.respond('My wife. I am late.');
+  assert.equal(winningFamily(partner), 'RELATIONSHIP');
+  assert.doesNotMatch(reply, /late/i);
+});
+
+test('ordinary uses of passed and lost do not trigger grief', () => {
+  const exam = fresh();
+  exam.respond('I passed my exam.');
+  assert.notEqual(winningFamily(exam), 'GRIEF');
+  assert.equal(exam.memory.some((m) => m.topic === 'grief'), false);
+
+  const keys = fresh();
+  keys.respond('I lost my keys.');
+  assert.notEqual(winningFamily(keys), 'GRIEF');
+  assert.equal(keys.memory.some((m) => m.topic === 'grief'), false);
+
+  const passedAway = fresh();
+  passedAway.respond('My grandmother passed away.');
+  assert.equal(winningFamily(passedAway), 'GRIEF');
+
+  const lostRelative = fresh();
+  lostRelative.respond('I lost my grandmother in the spring.');
+  assert.equal(winningFamily(lostRelative), 'GRIEF');
+});
+
+test('FOLLOWUP_YESNO does not override explicit denials or hijack new topics', () => {
+  const deny = fresh();
+  deny.respond('my boss is on my case');
+  deny.respond('no, that is not right');
+  assert.equal(positive(deny).rule, 'FOLLOWUP_YESNO.deny');
+
+  const money = fresh();
+  money.respond('my boss is on my case');
+  money.respond('I always worry about money');
+  assert.notEqual(winningFamily(money), 'FOLLOWUP_YESNO');
+});

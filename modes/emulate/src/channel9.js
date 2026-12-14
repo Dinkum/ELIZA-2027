@@ -327,14 +327,16 @@ export class Channel9 {
   }
 
   /**
-   * SCD — the 7909 diagnostic store. Unlike the 7607, this channel has plenty
-   * to say: the condition register, the options mask and the loop counter are
-   * how a program finds out why an interrupt happened.
+   * SCD — the 7909 diagnostic store (s709 diag_7909).
+   * Packs LCC (bits S,1-5), CIND (bits 6-15, condition bits shifted left 4),
+   * and interrupt-pending (bit 16) into the high half; low half is zero.
    */
   diagnose(cpu) {
-    const hi = ((this.condition & 0o77) << 6) | (this.sms & 0o177);
-    const lo = ((this.lcc & 0o77) << 12) | (this.car & 0o7777);
-    cpu.store(cpu.y, hi & HALF, lo & HALF);
+    const cind = (this.condition & 0o77) << 4;
+    const hi = ((this.lcc & 0o77) << 12)
+      | ((cind & 0o1777) << 2)
+      | (this.interruptRequest ? 2 : 0);
+    cpu.store(cpu.y, hi & HALF, 0);
   }
 
   // ====================================================================
@@ -564,8 +566,13 @@ export class Channel9 {
     if (this.state !== RUN) return false;
 
     switch (this.cop) {
-      case WTR: case TWT: case TCH:
+      case WTR: case TWT:
         this.clr = this.car & ADDR;
+        break;
+
+      case TCH:
+        this.clr = this.car & ADDR;
+        this.ccore = this.dcore;
         break;
 
       case TDC:
@@ -631,9 +638,10 @@ export class Channel9 {
       case ICC: case ICCA: {
         const select = (this.cwr >>> COND_SHIFT) & COND_MASK;
         if (select === 0) {
-          this.arLo = (this.arLo & ~0o177) | (this.sms & 0o177);
+          this.arHi = 0;
+          this.arLo = this.sms & 0o137;
         } else if (select < 7) {
-          this.putByte(6 - select, this.lcc & VALUE_MASK);
+          this.putByte(select - 1, this.lcc & VALUE_MASK);
         }
         break;
       }
@@ -655,6 +663,7 @@ export class Channel9 {
       case SNS:
         this.sendSelect(SEL_SENSE);
         this.prepareRead = true;
+        this.arValid = false;
         break;
 
       case CTL: case CTLR: case CTLW: {
@@ -706,6 +715,7 @@ export class Channel9 {
         if (this.transferring) {
           this.prepareRead = this.prepareWrite = false;
           this.reading = this.writing = false;
+          this.arValid = false;
           this.sendWord(0, 0, true);          // stop
         }
         if (this.endOfRecord) {
@@ -791,7 +801,7 @@ export class Channel9 {
     const select = (this.cwr >>> COND_SHIFT) & COND_MASK;
     const mask = this.cwr & VALUE_MASK;
     if (select === 7) return mask === 0;
-    const value = select === 0 ? this.condition : this.getByte(6 - select);
+    const value = select === 0 ? this.condition : this.getByte(select - 1);
     if (this.cwr & ANY_BIT) return (value & mask) === mask;
     return value === mask;
   }

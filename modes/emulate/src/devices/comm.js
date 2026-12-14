@@ -70,6 +70,7 @@ const COMPLETION_MAX = 31;
  */
 const IDLE_POLLS = 5;
 const COMPLETION_IDLE_MS = 60;
+const COMPLETION_POLL_STRIDE = 512;
 
 /** Terminal identifiers, sent when the controller asks a new line who it is. */
 export const ID_KSR35 = 1;
@@ -181,6 +182,8 @@ export class CommunicationsController {
     this.signalled = false;
     this.idlePolls = 0;
     this.completionReadyAt = 0;
+    this.completionReady = false;
+    this.completionPollCountdown = 0;
     this.completionsPending = false;
   }
 
@@ -194,6 +197,8 @@ export class CommunicationsController {
     this.signalled = false;
     this.idlePolls = 0;
     this.completionReadyAt = 0;
+    this.completionReady = false;
+    this.completionPollCountdown = 0;
     this.completionsPending = false;
     for (const line of this.lines) {
       line.input.length = 0;
@@ -330,9 +335,21 @@ export class CommunicationsController {
       // The channel stops the transfer when its count runs out. That is how
       // every message ends — s709 streams the characters as they arrive, so
       // the stop is just the end — not an abort. Whatever was gathered is a
-      // complete message if it holds an end of medium.
-      if (this.state === WRITE_REST && this.buffer.length > 0) this.deliver(channel);
-      else this.state = IDLE;
+      // complete message if it holds an end of medium. Outside WRITE_REST
+      // (e.g. a zero-count write or an undersized read), the channel still
+      // expects setEnd() so CPYD can finish.
+      if (this.state === WRITE_REST && this.buffer.length > 0) {
+        this.deliver(channel);
+      } else if (this.state === IDLE || this.state === READ_END) {
+        this.state = IDLE;
+        this.buffer = [];
+        this.pointer = 0;
+      } else {
+        this.state = IDLE;
+        this.buffer = [];
+        this.pointer = 0;
+        channel.setEnd();
+      }
       this.stopped = true;
       return;
     }
@@ -428,6 +445,8 @@ export class CommunicationsController {
     if (line.notReturned > 0) {
       this.completionsPending = true;
       this.signalled = false;
+      this.completionReady = false;
+      this.completionPollCountdown = 0;
       this.completionReadyAt = Date.now() + COMPLETION_IDLE_MS;
     }
     channel.setEnd();
@@ -443,8 +462,17 @@ export class CommunicationsController {
    * (OUTPUT WAIT, "output buffers filled") with nothing left to wake it.
    */
   get wantsAttention() {
-    return this.completionsPending && this.enabled && this.state === IDLE && !this.signalled
-      && Date.now() >= this.completionReadyAt;
+    if (!this.completionsPending || !this.enabled || this.state !== IDLE || this.signalled) {
+      return false;
+    }
+    if (this.completionReady) return true;
+    if (--this.completionPollCountdown > 0) return false;
+    this.completionPollCountdown = COMPLETION_POLL_STRIDE;
+    if (Date.now() >= this.completionReadyAt) {
+      this.completionReady = true;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -549,6 +577,8 @@ export class CommunicationsController {
     }
 
     this.completionsPending = false;
+    this.completionReady = false;
+    this.completionPollCountdown = 0;
     // Even a three-character completion message needs its own EOM; otherwise
     // CTSS reads old core words as the end of the next input card.
     characters.push(END_OF_MEDIUM);

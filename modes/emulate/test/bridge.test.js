@@ -10,7 +10,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { bridgeServer } from '../bridge.mjs';
@@ -43,9 +43,23 @@ class StandInLine extends EventEmitter {
 /** A repository to serve, with just enough in it. */
 function serveFixture() {
   const root = mkdtempSync(join(tmpdir(), 'eliza-bridge-'));
+  const outside = mkdtempSync(join(tmpdir(), 'eliza-outside-'));
+  writeFileSync(join(outside, 'secret.txt'), 'top-secret');
   writeFileSync(join(root, 'index.html'), '<!doctype html><title>paper</title>');
   writeFileSync(join(root, 'main.js'), 'export const mode = 3;');
   writeFileSync(join(root, 'worker.mjs'), 'export const machine = 7094;');
+  writeFileSync(join(root, 'AGENTS.md'), 'private notes');
+  mkdirSync(join(root, '.git'), { recursive: true });
+  writeFileSync(join(root, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+  mkdirSync(join(root, 'modes', 'emulate', 'native'), { recursive: true });
+  writeFileSync(join(root, 'modes', 'emulate', 'index.html'), '<!doctype html><title>console</title>');
+  writeFileSync(join(root, 'modes', 'emulate', 'native', 'derive-source.py'), 'print("internal")');
+  mkdirSync(join(root, 'modes', 'extended', 'vendor'), { recursive: true });
+  writeFileSync(join(root, 'modes', 'extended', 'vendor', 'notes.txt'), 'internal');
+  writeFileSync(join(root, 'modes', 'extended', 'vendor', 'manifest.json'), '{}');
+  symlinkSync(join(outside, 'secret.txt'), join(root, 'app-escape.js'));
+  mkdirSync(join(root, 'app'), { recursive: true });
+  symlinkSync(join(outside, 'secret.txt'), join(root, 'app', 'escape.js'));
   const line = new StandInLine();
   const server = bridgeServer({ terminal: line, root });
   return new Promise((resolve) => {
@@ -156,6 +170,71 @@ test('the state of the line is readable without opening the stream', async () =>
     const state = await (await fetch(`${fixture.base}/api/emulation/state`)).json();
     assert.equal(state.state, 'ready');
     assert.equal(state.dir, 'stand-in');
+  } finally {
+    fixture.close();
+  }
+});
+
+test('the bridge serves the console directory and blocks private files and foreign origins', async () => {
+  const fixture = await serveFixture();
+  try {
+    const redirect = await fetch(`${fixture.base}/modes/emulate`, { redirect: 'manual' });
+    assert.equal(redirect.status, 301);
+    assert.equal(redirect.headers.get('location'), '/modes/emulate/');
+
+    const consolePage = await fetch(`${fixture.base}/modes/emulate/`);
+    assert.equal(consolePage.status, 200);
+    assert.match(await consolePage.text(), /console/);
+
+    assert.equal((await fetch(`${fixture.base}/.git/HEAD`)).status, 403);
+    assert.equal((await fetch(`${fixture.base}/AGENTS.md`)).status, 403);
+    assert.equal((await fetch(`${fixture.base}/app/escape.js`)).status, 403);
+    assert.equal((await fetch(`${fixture.base}/modes/emulate/native/derive-source.py`)).status, 403);
+    assert.equal((await fetch(`${fixture.base}/modes/extended/vendor/notes.txt`)).status, 403);
+    assert.equal((await fetch(`${fixture.base}/modes/extended/vendor/manifest.json`)).status, 200);
+
+    const foreign = await fetch(`${fixture.base}/api/emulation/input`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://evil.example' },
+      body: JSON.stringify({ text: 'WHO' }),
+    });
+    assert.equal(foreign.status, 403);
+
+    const wrongPort = await fetch(`${fixture.base}/api/emulation/input`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:1' },
+      body: JSON.stringify({ text: 'WHO' }),
+    });
+    assert.equal(wrongPort.status, 403);
+
+    const nullOrigin = await fetch(`${fixture.base}/api/emulation/input`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'null' },
+      body: JSON.stringify({ text: 'WHO' }),
+    });
+    assert.equal(nullOrigin.status, 403);
+
+    const plainText = await fetch(`${fixture.base}/api/emulation/input`, {
+      method: 'POST',
+      headers: { 'content-type': 'text/plain' },
+      body: 'WHO',
+    });
+    assert.equal(plainText.status, 415);
+
+    const bogusMedia = await fetch(`${fixture.base}/api/emulation/input`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json-evil' },
+      body: JSON.stringify({ text: 'WHO' }),
+    });
+    assert.equal(bogusMedia.status, 415);
+
+    const sameOrigin = await fetch(`${fixture.base}/api/emulation/input`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: fixture.base },
+      body: JSON.stringify({ text: 'WHO' }),
+    });
+    assert.equal(sameOrigin.status, 200);
+    assert.deepEqual(fixture.line.sent, ['WHO']);
   } finally {
     fixture.close();
   }

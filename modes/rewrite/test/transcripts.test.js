@@ -107,3 +107,11 @@ test('1966 a later tied keyword does not suppress MY memory', () => {
   assert.equal(eliza.respond('cobalt.'), 'I AM NOT SURE I UNDERSTAND YOU FULLY');
   assert.equal(eliza.respond('cobalt.'), 'EARLIER YOU SAID YOUR FATHER IS AFRAID OF EVERYBODY');
 });
+
+test('NONE is reserved as a fallback and is not scanned as an input keyword', () => {
+  assert.equal(new Eliza(SCRIPT_1966, { dialect: '1966' }).respond('NONE, COMPUTER'), 'DO COMPUTERS WORRY YOU');
+  assert.equal(new Eliza(SCRIPT_1966, { dialect: '1966' }).respond('NONE MAYBE'), "YOU DON'T SEEM QUITE CERTAIN");
+
+  assert.equal(new Eliza(SCRIPT_1965B, { dialect: '1965b' }).respond('NONE, ALWAYS'), 'CAN YOU THINK OF A SPECIFIC EXAMPLE');
+  assert.equal(new Eliza(SCRIPT_1965B, { dialect: '1965b' }).respond('NONE MAYBE'), "YOU DON'T SEEM QUITE CERTAIN");
+});

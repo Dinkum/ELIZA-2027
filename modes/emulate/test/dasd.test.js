@@ -21,6 +21,7 @@ import {
   FMT_DATA, FMT_HEADER, FMT_HOME_ADDRESS, FMT_END,
 } from '../src/devices/dasd.js';
 import { DiskModule } from '../src/devices/disk.js';
+import { unpackPacked } from '../unpack.js';
 import { textToWord, wordToText } from '../src/bcd.js';
 
 /** The 1302-2 the reconstruction actually builds, shrunk to two cylinders. */
@@ -211,4 +212,28 @@ test('a real CTSS disk reads back with the record lengths CTSS writes', {
     }
   }
   assert.equal(checked, true, 'no written track was found on the disk');
+});
+
+test('unpackPacked rejects malformed RLE streams', () => {
+  function makePackWithFormatRle(rleBytes, bytesPerTrack = 16) {
+    const out = [];
+    const u16 = (v) => out.push((v >>> 8) & 0xff, v & 0xff);
+    const u32 = (v) => out.push((v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff);
+    u32(0x50544b31); // PTK1
+    u32(2);          // version
+    u32(1);          // 1 container
+    u16(5); out.push(...Buffer.from('DISK1'));
+    u16(1); u16(1); u16(1); u16(2); u16(bytesPerTrack);
+    u32(1);          // format pool count
+    u32(rleBytes.length); out.push(...rleBytes);
+    u32(1); u32(0);  // fmtIndex
+    u32(1); u32(0); u16(0); // 1 empty track
+    return new Uint8Array(out);
+  }
+
+  assert.throws(() => unpackPacked(makePackWithFormatRle([0, 0])), RangeError);
+  assert.throws(() => unpackPacked(makePackWithFormatRle([9, 0, 1])), RangeError);
+  assert.throws(() => unpackPacked(makePackWithFormatRle([0, 0, 0])), RangeError);
+  assert.throws(() => unpackPacked(makePackWithFormatRle([0, 0, 32], 16)), RangeError);
+  assert.throws(() => unpackPacked(makePackWithFormatRle([1, 0, 4, 0xaa, 0xbb])), RangeError);
 });

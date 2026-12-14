@@ -202,6 +202,7 @@ function splitFields(operand) {
 }
 
 function sizeOf(line) {
+  if (line.op === 'OCT' || line.op === 'DEC') return line.fields.length;
   if (line.op === 'BSS') return Number(line.fields[0]);
   if (line.op === 'BCI') return Number(line.fields[0] || 1);
   return 1;

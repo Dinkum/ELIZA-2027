@@ -96,11 +96,6 @@ export class Machine {
         // the nothing-armed case, so reaching here means a trap can still
         // arrive: the channels keep moving and the interval timer keeps
         // ticking until one does, however long that takes.
-        for (const channel of channels) {
-          if (channel.wantsCycle) channel.step();
-          if (channel.trapPending) this.takeChannelTrap(channel);
-        }
-        if (cpu.trapInhibit > 0) cpu.trapInhibit--;
         if (this.clockRunning) {
           this.cyclesToTick -= 1;
           if (this.cyclesToTick <= 0) {
@@ -109,6 +104,17 @@ export class Machine {
             cpu.tick();
           }
         }
+        if (cpu.takeClockTrap()) continue;
+        let trapped = false;
+        for (const channel of channels) {
+          if (channel.wantsCycle) channel.step();
+          if (channel.trapPending && this.takeChannelTrap(channel)) {
+            trapped = true;
+            break;
+          }
+        }
+        if (trapped) continue;
+        if (cpu.trapInhibit > 0) cpu.trapInhibit--;
         // When no channel is in operation there is nothing left that could
         // restart the processor — s709's chan_in_op test — and the machine
         // stops for the operator the way the real one does at a dead halt.
@@ -120,8 +126,18 @@ export class Machine {
         continue;
       }
 
-      const cycles = cpu.step();
+      const cycles = cpu.step(false);
       executed += 1;
+
+      if (this.clockRunning) {
+        this.cyclesToTick -= cycles;
+        if (this.cyclesToTick <= 0) {
+          this.cyclesToTick += CYCLES_PER_TICK;
+          this.ticks++;
+          cpu.tick();
+        }
+      }
+      if (cpu.takeClockTrap()) continue;
 
       // Channels move one word for each processor instruction. A real channel
       // steals cycles as the device demands them; at this granularity the only
@@ -135,19 +151,15 @@ export class Machine {
       // channel machine runs at roughly half the rate of a four channel one.
       // That is affordable and is left alone deliberately: see the performance
       // section of docs/DESIGN.md for the measurements.
+      let trapped = false;
       for (const channel of channels) {
         if (channel.wantsCycle) channel.step();
-        if (channel.trapPending) this.takeChannelTrap(channel);
-      }
-
-      if (this.clockRunning) {
-        this.cyclesToTick -= cycles;
-        if (this.cyclesToTick <= 0) {
-          this.cyclesToTick += CYCLES_PER_TICK;
-          this.ticks++;
-          cpu.tick();
+        if (channel.trapPending && this.takeChannelTrap(channel)) {
+          trapped = true;
+          break;
         }
       }
+      if (!trapped && cpu.trapInhibit > 0) cpu.trapInhibit--;
     }
     this.lastRunSlots = executed + stalled;
     return executed;
@@ -163,8 +175,8 @@ export class Machine {
     // window after an ENB or a trap in progress to pass. s709 keeps the
     // request pending in both cases rather than dropping it, so a trap that
     // arrives early still fires when the machine is ready to take it.
-    if (cpu.trapInhibit > 0) return;
-    if (!cpu.trapEnable) return;
+    if (cpu.trapInhibit > 0) return false;
+    if (!cpu.trapEnable) return false;
     const causes = channel.trapCauses || (channel.trapPending ? 0o1 : 0);
     // s709 delivers one trap per channel per cycle: a normal end first, then
     // end of file — both under the channel's enable bit — and a check under
@@ -176,7 +188,7 @@ export class Machine {
     if (armedEnd && (causes & 0o1)) status = 0o1;
     else if (armedEnd && (causes & 0o4)) status = 0o4;
     else if (armedCheck && (causes & 0o2)) status = 0o2;
-    if (!status) return;
+    if (!status) return false;
     if (channel.trapCauses !== undefined) {
       channel.trapCauses &= ~status;
       channel.trapPending = channel.trapCauses !== 0;
@@ -186,5 +198,6 @@ export class Machine {
     // An end-of-file trap consumes the flag, the same place TEF does.
     if (status === 0o4) channel.endOfFile = false;
     cpu.settrap(0o12 + channel.index * 2, cpu.ic, status);
+    return true;
   }
 }
